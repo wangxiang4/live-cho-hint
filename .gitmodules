@@ -1,0 +1,3 @@
+[submodule "natively-api"]
+	path = natively-api
+	url = https://github.com/evinjohnn/natively-api.git
