@@ -2,34 +2,6 @@ import type { AssistCatchUp, AssistDailyBrief, AssistEvent, AssistLiveRecap, Ass
 // Phase 3 — DynamicActionPayload mirrors electron/services/dynamic-actions/DynamicAction.ts.
 // Kept as a structural interface (not a class import) to preserve the strict main↔renderer
 // type boundary — the renderer never imports from electron/* directly.
-/** A server notice as the renderer receives it (electron/services/notices/NoticeService.ts): no envelope, pictures as data: URLs. */
-export interface RendererNotice {
-  campaignId: string
-  /** changes with every signed version of the campaign (an edit keeps the campaign id) */
-  version: string
-  payload: import('../lib/notices/noticeSchema.mjs').NoticePayload
-  /** image id → data:image/(png|jpeg|webp);base64,... */
-  images: Record<string, string>
-}
-
-/** Mirrors DeciderInstallState (electron/premium/autoAnswer.ts, AutoAnswerModelInstall). */
-export type AutoAnswerModelInstall =
-  | { state: 'unsupported' }
-  | { state: 'not_entitled' }
-  | { state: 'available'; variant: string; bytes: number }
-  | { state: 'downloading'; variant: string; received: number; total: number }
-  | { state: 'installed'; variant: string; version: string; dir: string }
-  | { state: 'error'; variant: string; error: string; retryable: boolean; retryAt?: number };
-
-/** Mirrors SavingsSummary (electron/premium/autoAnswer.ts, AutoAnswerModelSavings). */
-export interface AutoAnswerModelSavings {
-  installedAt: string | null;
-  before: { days: number; judgeCalls: number; tokens: number; usd: number };
-  after: { days: number; moments: number; local: number; judged: number; tokensSaved: number; usdSaved: number; tokensSpent: number; usdSpent: number } | null;
-  projection: { localShare: number; judgeCallsSaved: number; tokensSaved: number; usdSaved: number } | null;
-  reference: { model: string; inPerM: number; outPerM: number; outTokensPerCall: number; charsPerToken: number };
-}
-
 export interface DynamicActionEvidenceRef {
   source: 'transcript' | 'screen' | 'reference' | 'meeting_history' | 'browser_dom'
   text: string
@@ -306,11 +278,9 @@ export interface ElectronAPI {
   /** Two-letter country of this computer's internet address, or null. Only for the WeChat Pay plans (src/lib/ipCountry.mjs). */
   getIpCountry?: () => Promise<string | null>
   /** Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told. */
-  getCheckoutGeo?: () => Promise<{ country: string | null; noCheckout: string[] | null } | null>
   /** Which kinds of Natively key are saved here (a plan's, a pack's). Never the keys. */
   getSavedKeyKinds?: () => Promise<import('./savedKeyKinds').SavedKeyKinds>
   /** A checkout link just opened in the browser. Sent to the launcher only. */
-  onCheckoutOpened?: (callback: (checkout: import('./openedCheckout').OpenedCheckout) => void) => () => void
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the genie warps.
   genieSnapshotCapture?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ png: Uint8Array; width: number; height: number } | null>
   genieSnapshotSave?: (key: string, png: Uint8Array) => Promise<boolean>
@@ -431,8 +401,6 @@ export interface ElectronAPI {
   getNativelyPackKey?: () => Promise<import('./nativelyUsage').NativelyPackKeyState>
   removeNativelyPackKey?: () => Promise<{ ok: boolean; error?: string }>
   onNativelyPackFallbackChanged?: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void
-  getNativelyPlans: () => Promise<import('./nativelyUsage').NativelyPlansResponse>
-  resendNativelyKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>
   getStoredCredentials: () => Promise<{ hasNativelyKey?: boolean; hasOwnAiKey?: boolean; hasGeminiKey: boolean; hasGroqKey: boolean; hasOpenaiKey: boolean; hasClaudeKey: boolean; hasDeepseekKey: boolean; hasNvidiaNimKey?: boolean; hasOpenrouterKey?: boolean; hasFluxionKey?: boolean; fluxionProtocol?: 'openai' | 'anthropic'; hasAgentRouterKey?: boolean; hasLitellmBaseURL?: boolean; litellmBaseURL?: string | null; litellmMaxTokens?: number | null; hasNinerouterBaseURL?: boolean; hasNinerouterKey?: boolean; ninerouterBaseURL?: string | null; ninerouterMaxTokens?: number | null; ninerouterThinking?: string | null; ninerouterModelMeta?: Record<string, { reasoning?: boolean; thinkingCanDisable?: boolean; thinkingFormat?: string }>; hasOpencodeKey?: boolean; opencodePreferredModel?: string; googleServiceAccountPath: string | null; sttProvider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech'; hasSttGroqKey: boolean; hasSttOpenaiKey: boolean; hasDeepgramKey: boolean; hasElevenLabsKey: boolean; hasAzureKey: boolean; azureRegion: string; hasIbmWatsonKey: boolean; ibmWatsonRegion: string; groqSttModel?: string; nvidiaNimSttModel?: string; sttModels?: { deepgram?: string; openai?: string }; hasSonioxKey?: boolean; hasQwenAsrKey?: boolean; hasTavilyKey?: boolean; geminiPreferredModel?: string; groqPreferredModel?: string; openaiPreferredModel?: string; claudePreferredModel?: string; deepseekPreferredModel?: string; nvidia_nimPreferredModel?: string; openrouterPreferredModel?: string; fluxionPreferredModel?: string; agentrouterPreferredModel?: string; litellmPreferredModel?: string; ninerouterPreferredModel?: string; disabledProviders?: string[]; cloudEnabledModels?: Record<string, string[]>; sttGroqKey?: string; sttOpenaiKey?: string; sttDeepgramKey?: string; sttElevenLabsKey?: string; sttAzureKey?: string; sttIbmKey?: string; sttSonioxKey?: string; sttQwenAsrKey?: string; openAiSttBaseUrl?: string }>
   // R-10 resolution flow: ambiguous credential stores (names + last-4 only; null when nothing to resolve).
   getAmbiguousCredentialStores: () => Promise<{
@@ -452,28 +420,18 @@ export interface ElectronAPI {
 
   // Free Trial
   /** `persisted: false` = started and live for THIS session, but the credential store could not write it, so a restart loses it. The server keeps the trial and re-issues it (idempotent per hardware id). */
-  startTrial:     (surface?: string) => Promise<{ ok: boolean; hasToken?: boolean; persisted?: boolean; started_at?: string; expires_at?: string; expired?: boolean; already_used?: boolean; converted_to?: string | null; usage?: { ai: number; stt_seconds: number; search: number }; limits?: { duration_ms: number; ai_requests: number; stt_minutes: number; search_requests: number }; error?: string; status?: number }>
   getTrialStatus: () => Promise<{ ok: boolean; expired?: boolean; showEndedCard?: boolean; remaining_ms?: number; started_at?: string; expires_at?: string; converted_to?: string | null; usage?: { ai: number; stt_seconds: number; search: number }; limits?: object; error?: string }>
   getLocalTrial:  () => Promise<{ hasToken: boolean; trialClaimed?: boolean; expiresAt?: string; startedAt?: string; expired?: boolean; showEndedCard?: boolean; superseded?: boolean }>
-  convertTrial:   (choice: string) => Promise<{ ok: boolean }>
-  endTrialByok:        (opts?: { force?: boolean }) => Promise<{ success: boolean; wipeIncomplete?: boolean; error?: string }>
   // Card ledger (toaster policy, src/lib/cards/cardPolicy.mjs)
   cardsGet: () => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   /** Report a funnel event only the renderer can see (a card on screen, a locked feature opened). */
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>
   /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
-  funnelLastCheckout: () => Promise<import('./lastCheckout').LastCheckout | null>
   /** Whether funnel events are being sent now (Usage statistics on, a packaged build). */
   funnelEnabled: () => Promise<boolean>
   cardsImportLegacy: (legacy: import('../lib/cards/cardPolicy.mjs').LegacyCardHistory) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   onCardsChanged: (cb: (ledger: import('../lib/cards/cardPolicy.mjs').Ledger) => void) => () => void
-  // Server notices (2026-12-20): the message to show now, if any; pictures are data: URLs, never remote.
-  noticesGetCurrent: () => Promise<RendererNotice | null>
-  /** The launcher is on screen: ask the server if a check is due. */
-  noticesCheckIfDue: () => Promise<{ ok: boolean }>
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>
-  onNoticesChanged: (cb: () => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void
   onTrialAllowanceLow?: (cb: (data: { expiresAt?: string | null }) => void) => () => void
   /** Emitted by `trial:start`, so a trial claimed mid-session unlocks Pro surfaces without a relaunch. */
@@ -1419,11 +1377,6 @@ export interface ElectronAPI {
   proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
   /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
   onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
-  // The on-device Auto Answer model: paid download (API keys + Pro) and its before/after card.
-  getAutoAnswerModelStatus?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
-  installAutoAnswerModel?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
-  removeAutoAnswerModel?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
-  onAutoAnswerModelProgress?: (callback: (install: AutoAnswerModelInstall) => void) => () => void;
   getDirectAssistEnabled: () => Promise<boolean>;
   setDirectAssistEnabled: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   onDirectAssistEnabledChanged: (callback: (enabled: boolean) => void) => () => void;

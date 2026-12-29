@@ -1,20 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useT } from '../i18n';
 import { ToggleLeft, ToggleRight, Search, Calendar, Globe, Clock, ChevronRight, LayoutGrid, RefreshCw, Eye, EyeOff, Ghost, MonitorOff, Plus, Mail, Link as LinkIcon, ChevronDown, Bell, DownloadCloud, CheckCircle, AlertCircle, User, Sparkles, ArrowUpRight } from 'lucide-react';
-import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { NativelyWordmark } from './NativelyWordmark';
 import mainui from "../UI_comp/mainui.png";
-import UpcomingCalendarCard from './ui/UpcomingCalendarCard';
 import AssistToday from './assist/AssistToday';
 import type { AssistEvent } from '../types/assist';
 import { useToggleInit } from './settings/useToggleInit';
-import { noteUpcomingEvents, warmCalendarSnapshot } from '../lib/calendarSnapshot.mjs';
 import { plainMeetingTitle } from '../lib/codingAnswer.mjs';
 import MeetingDetails from './MeetingDetails';
 import TopSearchPill from './TopSearchPill';
 import GlobalChatOverlay from './GlobalChatOverlay';
 import { motion, AnimatePresence, useReducedMotion, type TargetAndTransition, type Variants } from 'framer-motion';
-import { FeatureSpotlight } from './FeatureSpotlight';
 import './LauncherCta.css';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { useShortcuts } from '../hooks/useShortcuts';
@@ -76,8 +72,6 @@ interface LauncherProps {
     request?: LauncherRequest | null;
     onStartMeeting: () => void;
     onOpenSettings: (tab?: string) => void;
-    onOpenProfile?: () => void;
-    onOpenModes?: () => void;
     onPageChange?: (isMain: boolean) => void;
     ollamaPullStatus?: 'idle' | 'downloading' | 'complete' | 'failed';
     ollamaPullPercent?: number;
@@ -109,7 +103,7 @@ const formatTime = (dateStr: string) => {
     return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
 };
 
-const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSettings, onOpenProfile, onOpenModes, onPageChange, ollamaPullStatus = 'idle', ollamaPullPercent = 0, ollamaPullMessage = '' }) => {
+const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSettings, onPageChange, ollamaPullStatus = 'idle', ollamaPullPercent = 0, ollamaPullMessage = '' }) => {
     const t = useT();
     const [meetings, setMeetings] = useState<Meeting[]>([]);
     // The review card waits for a few real meetings (stageCatalog's
@@ -122,23 +116,15 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     }, [meetings]);
     const [isDetectable, setIsDetectable] = useState(false);
     // The minute poll below is set up once: it reads the current value here.
-    const isDetectableRef = useRef(isDetectable);
-    isDetectableRef.current = isDetectable;
     const [isMeetingActive, setIsMeetingActive] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
     // The notes page's "ask about this meeting" chat is open. See the details
     // panel's z-index below.
     const [meetingChatOpen, setMeetingChatOpen] = useState(false);
-    const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
-    // The first calendar fetch has answered. Until then the calendar card shows
-    // skeletons, not "No upcoming events", which would flash on every launch.
-    const [eventsLoaded, setEventsLoaded] = useState(false);
-    const [isCalendarConnected, setIsCalendarConnected] = useState(false);
-    const [isRefreshing, setIsRefreshing] = useState(false);
     // The corner toast: the calendar refresh, or #630's mirror notices:
     // "hidden while your screen was mirrored", told once the mirror ends, and
     // "your screen is mirrored", when the user shows Natively during one.
-    const [notification, setNotification] = useState<'refreshed' | 'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
+    const [notification, setNotification] = useState<'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | null = null;
         const off = window.electronAPI?.onMirrorNotice?.((kind) => {
@@ -153,8 +139,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     const [isGlobalChatOpen, setIsGlobalChatOpen] = useState(false);
     const [submittedGlobalQuery, setSubmittedGlobalQuery] = useState('');
 
-    const [showModesOnboarding, setShowModesOnboarding] = useState(false);
-    const [showProfileOnboarding, setShowProfileOnboarding] = useState(false);
     const [launchCount, setLaunchCount] = useState<number>(0);
     // StrictMode-safe guard for mount-only side-effects: the dev build
     // intentionally double-invokes effects to surface this class of bug.
@@ -163,38 +147,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     const fetchMeetings = () => {
         if (window.electronAPI && window.electronAPI.getRecentMeetings) {
             window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => console.error("Failed to fetch meetings:", err));
-        }
-    };
-
-    const fetchEvents = () => {
-        if (window.electronAPI && window.electronAPI.getUpcomingEvents) {
-            window.electronAPI.getUpcomingEvents()
-                .then((list) => { setUpcomingEvents(list); noteUpcomingEvents(list); })
-                .catch(err => console.error("Failed to fetch events:", err))
-                .finally(() => setEventsLoaded(true));
-        }
-    }
-
-    const handleRefresh = async () => {
-        setIsRefreshing(true);
-        analytics.trackCommandExecuted('refresh_calendar');
-        try {
-            if (window.electronAPI && window.electronAPI.calendarRefresh) {
-                setNotification('refreshed');
-                await window.electronAPI.calendarRefresh();
-                fetchEvents();
-                fetchMeetings();
-                setTimeout(() => {
-                    setNotification((n) => (n === 'refreshed' ? null : n));
-                }, 3000);
-            } else {
-                console.warn("electronAPI.calendarRefresh not found");
-            }
-        } catch (e) {
-            console.error("Refresh failed in handleRefresh:", e);
-        } finally {
-            // Ensure distinct feedback provided (min 500ms spin)
-            setTimeout(() => setIsRefreshing(false), 500);
         }
     };
 
@@ -262,7 +214,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         }
 
         fetchMeetings();
-        fetchEvents();
 
         // Sync initial meeting active state — guarded so unmounted component isn't written to
         if (window.electronAPI?.getMeetingActive) {
@@ -285,11 +236,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
             console.log("Received meetings-updated event");
             fetchMeetings();
         });
-
-        // Simple polling for events every minute (stealth-gated: no calendar egress while undetectable)
-        // Through the ref: this effect runs once, and `isDetectable` here would
-        // stay the first render's false forever (the poll never ran).
-        const interval = setInterval(() => { if (isDetectableRef.current) fetchEvents(); }, 60000);
 
         // Orchestrator: foreground/background tracking via window blur/focus.
         // On macOS Cmd+H and Cmd+Tab the BrowserWindow fires 'blur'/'focus'
@@ -332,31 +278,12 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
             if (removeMeetingsListener) removeMeetingsListener();
             if (removeUndetectableListener) removeUndetectableListener();
             if (removeMeetingStateListener) removeMeetingStateListener();
-            clearInterval(interval);
             window.removeEventListener('focus', onFocus);
             window.removeEventListener('blur', onBlur);
             clearInterval(usageTimer);
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []); // Mount-only: stable setup that must run exactly once
-
-    // The card follows the connection wherever it changes: a disconnect in
-    // Settings › Calendar puts "Link your calendar" back, a connect there shows
-    // the linked card. Its meetings go with a disconnect at once.
-    useEffect(() => window.electronAPI?.onCalendarConnectionChanged?.((connected) => {
-        setIsCalendarConnected(connected);
-        if (connected) fetchEvents(); else setUpcomingEvents([]);
-        void warmCalendarSnapshot(window.electronAPI);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), []);
-
-    // Settings › Calendar opens from calendarSnapshot instead of fetching: fill
-    // it in the background once startup has settled (the minute poll above then
-    // keeps its meetings current).
-    useEffect(() => {
-        const timer = window.setTimeout(() => { void warmCalendarSnapshot(window.electronAPI); }, 2000);
-        return () => window.clearTimeout(timer);
-    }, []);
 
     // Separate effect for keyboard listener — re-registers when isShortcutPressed changes
     useEffect(() => {
@@ -387,15 +314,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     // Declared above the `!window.electronAPI` early return below — a hook after
     // that guard would break the rules of hooks on the error path.
     const detectableToggleInit = useToggleInit();
-
-    // Upcoming meetings (in-progress up to 5 min ago, or any future event in the API's 7-day
-    // window), sorted soonest-first. Cap at 3 for the right-side calendar card peek stack.
-    const upcomingMeetings = upcomingEvents
-        .filter(e => new Date(e.startTime).getTime() - Date.now() > -5 * 60000)
-        .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
-    const visibleMeetings = upcomingMeetings.slice(0, 3);
-    const nextMeeting = visibleMeetings[0];
-    const moreMeetingsCount = Math.max(0, upcomingMeetings.length - visibleMeetings.length);
 
     const toggleDetectable = () => {
         const newState = !isDetectable;
@@ -737,201 +655,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                 {/* Right: Actions */}
                 {/* ml-auto: sole in-flow child now that the nav arrows are gone (the pill is absolute). */}
                 <div className={`ml-auto flex items-center gap-1 no-drag shrink-0 ${isMac ? 'mr-1' : ''}`}>
-                    <div className="relative group/profile-btn select-none">
-                        <button
-                            data-testid="open-profile-intelligence"
-                            onClick={() => {
-                                setShowProfileOnboarding(false);
-                                localStorage.setItem('natively_seen_profile_onboarding_v1', 'true');
-                                window.electronAPI?.onboardingSetFlag?.('seenProfileOnboarding', true).catch(() => {});
-                                onOpenProfile?.();
-                            }}
-                            title={t("Profile Intelligence")}
-                            className={`p-2 text-text-secondary hover:text-text-primary transition-all duration-300 ${isLight ? 'hover:drop-shadow-[0_0_6px_rgba(0,0,0,0.25)]' : 'hover:drop-shadow-[0_0_8px_rgba(255,255,255,0.5)]'}`}
-                        >
-                            <ProfileIntelligenceIcon size={18} />
-                        </button>
-                        
-                        <AnimatePresence>
-                            {showProfileOnboarding && (
-                                <motion.div
-                                    key="profile-onboarding-pill"
-                                    initial={{ opacity: 0, y: 6, scale: 0.96, filter: "blur(4px)" }}
-                                    animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                                    exit={{ opacity: 0, y: -2, scale: 0.98, filter: "blur(2px)", transition: { duration: 0.15, ease: "easeOut" } }}
-                                    transition={{ type: "spring", stiffness: 350, damping: 25, mass: 1 }}
-                                    className={`absolute top-[38px] right-2 w-[270px] rounded-[20px] p-4 z-[300] origin-top-right backdrop-blur-[40px] saturate-[180%] transform-gpu ${
-                                        isLight 
-                                        ? 'bg-white/70 shadow-[0_8px_30px_rgb(0,0,0,0.12),0_0_0_1px_rgba(0,0,0,0.04)]' 
-                                        : 'bg-[#18181A]/70 shadow-[0_8px_30px_rgb(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.08)]'
-                                    }`}
-                                >
-                                    {/* Triangle Pointer */}
-                                    <div className={`absolute -top-[5px] right-[14px] w-2.5 h-2.5 rotate-45 rounded-tl-[3px] ${
-                                        isLight 
-                                        ? 'bg-white/70 border-t border-l border-black/5 backdrop-blur-[40px]' 
-                                        : 'bg-[#18181A]/70 border-t border-l border-white/5 backdrop-blur-[40px]'
-                                    }`} />
-                                    
-                                    <div className="relative flex gap-3">
-                                        <div className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-full ${
-                                            isLight
-                                            ? 'bg-blue-500 bg-opacity-10 text-blue-500'
-                                            : 'bg-blue-500 bg-opacity-15 text-blue-400'
-                                        }`}>
-                                            <ProfileIntelligenceIcon size={18} />
-                                        </div>
-                                        <div className="flex-1 pt-[2px]">
-                                            <h3 className="text-[14px] font-semibold tracking-[-0.015em] mb-1 flex items-center gap-2">
-                                                <span className={isLight ? 'text-slate-900' : 'text-slate-100'}>{t('Profile Intel')}</span>
-                                            </h3>
-                                            <p className={`text-[12px] leading-[1.35] mb-3.5 tracking-[-0.01em] ${
-                                                isLight ? 'text-slate-500' : 'text-slate-400'
-                                            }`}>
-                                                {t('Manage your persona, career history, and active job description.')}
-                                            </p>
-                                            <div className="flex justify-end gap-1.5 isolate">
-                                                <button 
-                                                    onClick={(e) => { 
-                                                        e.stopPropagation(); 
-                                                        setShowProfileOnboarding(false); 
-                                                        localStorage.setItem('natively_seen_profile_onboarding_v1', 'true'); 
-                                                        window.electronAPI?.onboardingSetFlag?.('seenProfileOnboarding', true).catch(() => {});
-                                                    }}
-                                                    className={`text-[12px] font-medium px-3.5 py-[6px] rounded-full transition-all active:scale-95 ${
-                                                        isLight
-                                                        ? 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
-                                                        : 'text-slate-400 hover:text-slate-100 hover:bg-white/10'
-                                                    }`}
-                                                >
-                                                    {t('Dismiss')}
-                                                </button>
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onOpenProfile?.();
-                                                        setShowProfileOnboarding(false);
-                                                        localStorage.setItem('natively_seen_profile_onboarding_v1', 'true');
-                                                        window.electronAPI?.onboardingSetFlag?.('seenProfileOnboarding', true).catch(() => {});
-                                                    }}
-                                                    className={`text-[12px] font-medium px-4 py-[6px] rounded-full transition-all active:scale-95 shadow-sm ${
-                                                        isLight
-                                                        ? 'bg-slate-900 text-white hover:bg-slate-800'
-                                                        : 'bg-slate-100 text-slate-900 hover:bg-white'
-                                                    }`}
-                                                >
-                                                    {t('Try it out')}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                    </div>
-                    <div className="relative group/modes-btn select-none">
-                        <button
-                            data-testid="open-modes-manager"
-                            onClick={() => {
-                                setShowModesOnboarding(false);
-                                localStorage.setItem('natively_seen_modes_onboarding_v5', 'true');
-                                window.electronAPI?.onboardingSetFlag?.('seenModesOnboarding', true).catch(() => {});
-                                onOpenModes?.();
-                            }}
-                            title={t("Modes")}
-                            className={`p-2 text-text-secondary hover:text-text-primary transition-all duration-300 ${isLight ? 'hover:drop-shadow-[0_0_6px_rgba(0,0,0,0.25)]' : 'hover:drop-shadow-[0_0_8px_rgba(255,255,255,0.5)]'}`}
-                        >
-                            <svg width={18} height={18} viewBox="0 0 14 14" fill="none">
-                                <rect x="1" y="1" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                <rect x="7.5" y="1" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                <rect x="1" y="7.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                <rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.35"/>
-                            </svg>
-                        </button>
-                        
-                        <AnimatePresence>
-                            {showModesOnboarding && (
-                                <motion.div
-                                    key="modes-onboarding-pill"
-                                    initial={{ opacity: 0, y: 6, scale: 0.96, filter: "blur(4px)" }}
-                                    animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                                    exit={{ opacity: 0, y: -2, scale: 0.98, filter: "blur(2px)", transition: { duration: 0.15, ease: "easeOut" } }}
-                                    transition={{ type: "spring", stiffness: 350, damping: 25, mass: 1 }}
-                                    className={`absolute top-[38px] right-2 w-[270px] rounded-[20px] p-4 z-[300] origin-top-right backdrop-blur-[40px] saturate-[180%] transform-gpu ${
-                                        isLight 
-                                        ? 'bg-white/70 shadow-[0_8px_30px_rgb(0,0,0,0.12),0_0_0_1px_rgba(0,0,0,0.04)]' 
-                                        : 'bg-[#18181A]/70 shadow-[0_8px_30px_rgb(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.08)]'
-                                    }`}
-                                >
-                                    {/* Triangle Pointer */}
-                                    <div className={`absolute -top-[5px] right-[14px] w-2.5 h-2.5 rotate-45 rounded-tl-[3px] ${
-                                        isLight 
-                                        ? 'bg-white/70 border-t border-l border-black/5 backdrop-blur-[40px]' 
-                                        : 'bg-[#18181A]/70 border-t border-l border-white/5 backdrop-blur-[40px]'
-                                    }`} />
-                                    
-                                    <div className="relative flex gap-3">
-                                        <div className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-full ${
-                                            isLight
-                                            ? 'bg-orange-500 bg-opacity-10 text-orange-500'
-                                            : 'bg-orange-500 bg-opacity-15 text-orange-400'
-                                        }`}>
-                                            <svg width="18" height="18" viewBox="0 0 14 14" fill="none">
-                                                <rect x="1" y="1" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                                <rect x="7.5" y="1" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                                <rect x="1" y="7.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-                                                <rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.4"/>
-                                            </svg>
-                                        </div>
-                                        <div className="flex-1 pt-[2px]">
-                                            <h3 className="text-[14px] font-semibold tracking-[-0.015em] mb-1 flex items-center gap-2">
-                                                <span className={isLight ? 'text-slate-900' : 'text-slate-100'}>{t('Modes')}</span>
-                                                <LiquidGlassBadge variant="sky">{t('Beta')}</LiquidGlassBadge>
-                                            </h3>
-                                            <p className={`text-[12px] leading-[1.35] mb-3.5 tracking-[-0.01em] ${
-                                                isLight ? 'text-slate-500' : 'text-slate-400'
-                                            }`}>
-                                                {t('Custom instructions and formulas designed for different meeting contexts.')}
-                                            </p>
-                                            <div className="flex justify-end gap-1.5 isolate">
-                                                <button 
-                                                    onClick={(e) => { 
-                                                        e.stopPropagation(); 
-                                                        setShowModesOnboarding(false); 
-                                                        localStorage.setItem('natively_seen_modes_onboarding_v5', 'true'); 
-                                                        window.electronAPI?.onboardingSetFlag?.('seenModesOnboarding', true).catch(() => {});
-                                                    }}
-                                                    className={`text-[12px] font-medium px-3.5 py-[6px] rounded-full transition-all active:scale-95 ${
-                                                        isLight
-                                                        ? 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
-                                                        : 'text-slate-400 hover:text-slate-100 hover:bg-white/10'
-                                                    }`}
-                                                >
-                                                    {t('Dismiss')}
-                                                </button>
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onOpenModes?.();
-                                                        setShowModesOnboarding(false); 
-                                                        localStorage.setItem('natively_seen_modes_onboarding_v5', 'true'); 
-                                                        window.electronAPI?.onboardingSetFlag?.('seenModesOnboarding', true).catch(() => {});
-                                                    }}
-                                                    className={`text-[12px] font-medium px-4 py-[6px] rounded-full transition-all active:scale-95 shadow-sm ${
-                                                        isLight
-                                                        ? 'bg-slate-900 text-white hover:bg-slate-800'
-                                                        : 'bg-slate-100 text-slate-900 hover:bg-white'
-                                                    }`}
-                                                >
-                                                    {t('Try it out')}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                    </div>
                     <button
                         onClick={() => {
                             onOpenSettings();
@@ -1043,16 +766,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                             <h1 className="m-0 shrink-0 text-text-primary">
                                                 <NativelyWordmark height={27} className="block" starDot={festive ? (isLight ? '#a8741a' : '#e6b852') : undefined} />
                                             </h1>
-
-                                            {/* Refresh Button */}
-                                            <button
-                                                onClick={handleRefresh}
-                                                disabled={isRefreshing}
-                                                className={`p-2 text-text-secondary hover:text-text-primary rounded-full transition-colors ${isRefreshing ? 'animate-spin text-blue-400' : ''} ${isLight ? 'hover:bg-black/8' : 'hover:bg-white/10'}`}
-                                                title={t("Refresh State")}
-                                            >
-                                                <RefreshCw size={18} />
-                                            </button>
 
                                             {/* Detectable Toggle Pill */}
                                             <div
@@ -1254,30 +967,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                         </button>
                                     </div>
 
-                                    {/* 2. Hero Section Cards */}
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 h-[198px]">
-                                        {/* Default Intro — natively support & upcoming features.
-                                            Calendar "Up Next" lives in Settings → Calendar, not here. */}
-                                        <div className="md:col-span-2 h-full">
-                                            <FeatureSpotlight festive={festive} />
-                                        </div>
-
-
-
-                                        {/* Right Secondary Card — violet-tinted, "Calendar Connected" + peeking next meeting */}
-                                        <UpcomingCalendarCard
-                                            className="md:col-span-1"
-                                            festive={festive}
-                                            isConnected={isCalendarConnected}
-                                            // Re-fetch: the events loaded at mount were fetched before the
-                                            // connection existed, so the card would stay empty until a Refresh.
-                                            onConnect={(info) => { setIsCalendarConnected(true); if (info.fresh) setEventsLoaded(false); fetchEvents(); void warmCalendarSnapshot(window.electronAPI); }}
-                                            meetings={visibleMeetings}
-                                            totalCount={upcomingMeetings.length}
-                                            loading={!eventsLoaded}
-                                            onOpenSettings={() => onOpenSettings('calendar')}
-                                        />
-                                    </div>
                                 </div>
                             </section>
 
@@ -1405,24 +1094,20 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                             <div className="absolute inset-0 rounded-full bg-blue-500/20 blur-md" />
                             {/* Light: a darker blue and no glow, as ProviderChangeNotice's ORB does;
                                 the dark theme's pale blue-300 vanished into the pale disc. */}
-                            {notification === 'shown-after-mirror' || notification === 'shown-while-mirrored'
-                                ? <MonitorOff size={15} className={`relative ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />
-                                : <RefreshCw size={15} className={`relative animate-[spin_2s_linear_infinite] ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />}
+                            <MonitorOff size={15} className={`relative ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />
                         </div>
 
                         {/* Text Content */}
                         <div className="flex flex-col gap-0.5">
                             <span className="text-[14px] font-semibold text-text-primary leading-none tracking-tight">
                                 {notification === 'shown-while-mirrored' ? t('Screen mirrored')
-                                    : notification === 'shown-after-mirror' ? t('Mirroring ended')
-                                    : t('Refreshed')}
+                                    : t('Mirroring ended')}
                             </span>
                             <span className="text-[11px] text-text-tertiary font-medium leading-none tracking-wide">
                                 {/* One short line, as "Synced with calendar": the toast keeps the
                                     size of the app's other corner toasts (340px at most). */}
                                 {notification === 'shown-while-mirrored' ? `${(shortcuts.toggleVisibility ?? []).join(isMac ? '' : '+')} ${t('hides Natively')}`
-                                    : notification === 'shown-after-mirror' ? t('Natively was hidden')
-                                    : t('Synced with calendar')}
+                                    : t('Natively was hidden')}
                             </span>
                         </div>
 

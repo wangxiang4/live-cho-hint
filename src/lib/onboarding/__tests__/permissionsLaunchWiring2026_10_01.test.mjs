@@ -20,7 +20,7 @@ const app = fs.readFileSync(path.resolve(here, '../../../App.tsx'), 'utf8');
 function launchBlock() {
   const start = app.indexOf("const permsShown = localStorage.getItem('natively_perms_shown_v1') === '1';");
   assert.notEqual(start, -1, 'the launch block reads permsShown from localStorage');
-  const end = app.indexOf('// Donation status', start);
+  const end = app.indexOf('// Listen for open-settings-tab', start);
   assert.notEqual(end, -1);
   return app.slice(start, end);
 }

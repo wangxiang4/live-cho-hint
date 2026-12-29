@@ -96,7 +96,7 @@
    section headings use these, so one change restyles them all. In the
    components layer so a utility on the same element (a size, a colour) still
    wins. Stylesheet-scoped equivalents: .aip-row-title / .aip-title
-   (AIProvidersSettings), .cp-card-label / .cp-label (CalendarSettings.css).
+   (AIProvidersSettings).
    Settings only: Profile Intelligence and other launcher panels keep the
    system font. */
 @layer components {
@@ -7484,18 +7484,6 @@ html[data-platform="linux"][data-window="launcher"] body {
   filter: drop-shadow(0 0 4.5px rgba(103, 164, 162, 0.35)) !important;
 }
 
-/* Promo Voucher badge (Dark Mode) */
-.natively-api-pricing-promo-wrapper {
-  background: rgba(139, 92, 246, 0.10) !important;
-  border-color: rgba(139, 92, 246, 0.20) !important;
-}
-.natively-api-pricing-promo-text {
-  color: #c4b5fd !important;
-}
-.natively-api-pricing-promo-bold {
-  color: #a78bfa !important;
-}
-
 /* Active tag state (Dark Mode - Emerald Jelly Pill) */
 .natively-api-active-tag {
   color: #34d399 !important;
@@ -7545,18 +7533,6 @@ html[data-platform="linux"][data-window="launcher"] body {
   filter: drop-shadow(0 0 3px rgba(71, 109, 108, 0.12)) !important;
 }
 
-/* Promo Voucher badge (Light Mode) */
-[data-theme='light'] .natively-api-pricing-promo-wrapper {
-  background: rgba(139, 92, 246, 0.08) !important;
-  border-color: rgba(139, 92, 246, 0.16) !important;
-}
-[data-theme='light'] .natively-api-pricing-promo-text {
-  color: #6d28d9 !important;
-}
-[data-theme='light'] .natively-api-pricing-promo-bold {
-  color: #4c1d95 !important;
-}
-
 /* Active tag state (Light Mode - Emerald Jelly Pill) */
 [data-theme='light'] .natively-api-active-tag {
   color: #064e3b !important;
@@ -7569,31 +7545,6 @@ html[data-platform="linux"][data-window="launcher"] body {
   text-shadow: 0 0.5px 0.5px rgba(255, 255, 255, 0.6) !important;
   font-weight: 700 !important;
 }
-
-/* Header Promo Banner (Dark Mode Default) */
-.natively-api-header-promo-banner {
-  background: rgba(139, 92, 246, 0.15) !important;
-  border-color: rgba(139, 92, 246, 0.30) !important;
-}
-.natively-api-header-promo-text {
-  color: #c4b5fd !important;
-}
-.natively-api-header-promo-code {
-  color: #a78bfa !important;
-}
-
-/* Header Promo Banner (Light Mode WCAG compliant) */
-[data-theme='light'] .natively-api-header-promo-banner {
-  background: rgba(109, 40, 217, 0.08) !important;
-  border-color: rgba(109, 40, 217, 0.20) !important;
-}
-[data-theme='light'] .natively-api-header-promo-text {
-  color: #5b21b6 !important;
-}
-[data-theme='light'] .natively-api-header-promo-code {
-  color: #3b0764 !important;
-}
-
 
 /* Tighten markdown spacing and remove nested paragraph margins inside lists */
 .markdown-content p {

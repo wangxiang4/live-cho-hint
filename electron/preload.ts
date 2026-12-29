@@ -6,8 +6,6 @@ import type { OpenedCheckout } from '../src/types/openedCheckout';
 import type { SavedKeyKinds } from '../src/types/savedKeyKinds';
 import type { MeetingOutputsApi } from '../src/types/meetingOutputs';
 import type { ConnectorsApi } from '../src/types/connectors';
-import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/autoAnswer';
-type AutoAnswerModelState = { install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean };
 import { PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL, type PageCaptureFallbackNotice } from './services/pageCaptureFallback';
 import type { CalendarSourceId as CalendarSourceIdInfo, CalendarSourceStatus as CalendarSourceStatusInfo } from './services/calendar/providers/types';
 
@@ -303,8 +301,6 @@ interface ElectronAPI {
   onNativelyPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void;
   /** The plan catalog — allowances and prices, straight from the server, so the
    *  plan table never carries its own copy of numbers the server enforces. */
-  getNativelyPlans: () => Promise<NativelyPlansResponse>;
-  resendNativelyKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   getStoredCredentials: () => Promise<{
     /** Any AI route of the user's own (trialPolicy.hasOwnAiKey: custom and cURL providers count). */
     hasOwnAiKey?: boolean;
@@ -336,24 +332,6 @@ interface ElectronAPI {
     hasQwenAsrKey: boolean;
   }>;
   // Free Trial
-  startTrial: (surface?: string) => Promise<{
-    ok: boolean;
-    hasToken?: boolean;
-    started_at?: string;
-    expires_at?: string;
-    expired?: boolean;
-    already_used?: boolean;
-    converted_to?: string | null;
-    usage?: { ai: number; stt_seconds: number; search: number };
-    limits?: {
-      duration_ms: number;
-      ai_requests: number;
-      stt_minutes: number;
-      search_requests: number;
-    };
-    error?: string;
-    status?: number;
-  }>;
   getTrialStatus: () => Promise<{
     ok: boolean;
     expired?: boolean;
@@ -377,8 +355,6 @@ interface ElectronAPI {
     /** The expired token was cleared: a licence or key replaced the trial. */
     superseded?: boolean;
   }>;
-  convertTrial: (choice: string) => Promise<{ ok: boolean }>;
-  endTrialByok: (opts?: { force?: boolean }) => Promise<{ success: boolean; wipeIncomplete?: boolean; error?: string }>;
   onTrialEnded: (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void;
   /** A Pro pack ran out during a meeting (main: PackMeetingClock). `reason` is 'hours_used', 'window_closed' or null. */
   onPackEnded: (cb: (data: { reason: string | null }) => void) => () => void;
@@ -392,17 +368,10 @@ interface ElectronAPI {
   /** Report a funnel event only the renderer can see (a card on screen, a locked feature opened). */
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>;
   /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
-  funnelLastCheckout: () => Promise<LastCheckout | null>;
   /** Whether funnel events are being sent now (Usage statistics on, a packaged build). */
   funnelEnabled: () => Promise<boolean>;
   cardsImportLegacy: (legacy: Record<string, unknown>) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   onCardsChanged: (cb: (ledger: any) => void) => () => void;
-  // Server notices (2026-12-20): the message to show now, if any; pictures are data: URLs.
-  noticesGetCurrent: () => Promise<{ campaignId: string; payload: import('../src/lib/notices/noticeSchema.mjs').NoticePayload; images: Record<string, string> } | null>;
-  /** The launcher is on screen: ask the server if a check is due. */
-  noticesCheckIfDue: () => Promise<{ ok: boolean }>;
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>;
-  onNoticesChanged: (cb: () => void) => () => void;
   /** Emitted by `trial:start` so a trial claimed mid-session unlocks without a relaunch. */
   onTrialStarted: (cb: (data: {
     expiresAt: string;
@@ -1367,10 +1336,6 @@ interface ElectronAPI {
    * mirrored screen.
    */
   onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => () => void;
-  getAutoAnswerModelStatus: () => Promise<AutoAnswerModelState>;
-  installAutoAnswerModel: () => Promise<AutoAnswerModelState>;
-  removeAutoAnswerModel: () => Promise<AutoAnswerModelState>;
-  onAutoAnswerModelProgress: (callback: (install: AutoAnswerModelInstall) => void) => () => void;
   getDirectAssistEnabled: () => Promise<boolean>;
   setDirectAssistEnabled: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   onDirectAssistEnabledChanged: (callback: (enabled: boolean) => void) => () => void;
@@ -1908,17 +1873,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Two-letter country of this computer's internet address, or null (src/lib/ipCountry.mjs).
   getIpCountry: (): Promise<string | null> => ipcRenderer.invoke('ip-country'),
   // Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told.
-  getCheckoutGeo: (): Promise<{ country: string | null; noCheckout: string[] | null } | null> => ipcRenderer.invoke('checkout-geo'),
   // Which kinds of Natively key are saved here (a plan's, a pack's). Never the keys.
   getSavedKeyKinds: (): Promise<SavedKeyKinds> => ipcRenderer.invoke('saved-key-kinds'),
-  // A checkout link just opened in the browser (any buy button, any window). Sent to the launcher only.
-  onCheckoutOpened: (callback: (checkout: OpenedCheckout) => void) => {
-    const subscription = (_: any, checkout: OpenedCheckout) => callback(checkout);
-    ipcRenderer.on('checkout-opened', subscription);
-    return () => {
-      ipcRenderer.removeListener('checkout-opened', subscription);
-    };
-  },
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the
   // genie warps. capture reads this window's own compositor output.
   genieSnapshotCapture: (rect: { x: number; y: number; width: number; height: number }) =>
@@ -2108,8 +2064,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('natively-pack-fallback-changed', handler);
     return () => { ipcRenderer.removeListener('natively-pack-fallback-changed', handler); };
   },
-  getNativelyPlans: () => ipcRenderer.invoke('get-natively-plans'),
-  resendNativelyKey: (email: string) => ipcRenderer.invoke('resend-natively-key', email),
   getStoredCredentials: () => ipcRenderer.invoke('get-stored-credentials'),
   // R-10 resolution flow: ambiguous credential stores (names + last-4 only).
   getAmbiguousCredentialStores: () => ipcRenderer.invoke('credentials:get-ambiguous-stores'),
@@ -2122,11 +2076,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openMicSettings: () => ipcRenderer.invoke('permissions:open-mic-settings'),
 
   // Free Trial
-  startTrial: (surface?: string) => ipcRenderer.invoke('trial:start', surface),
   getTrialStatus: () => ipcRenderer.invoke('trial:status'),
   getLocalTrial: () => ipcRenderer.invoke('trial:get-local'),
-  convertTrial: (choice: string) => ipcRenderer.invoke('trial:convert', choice),
-  endTrialByok: (opts?: { force?: boolean }) => ipcRenderer.invoke('trial:end-byok', opts),
   onTrialEnded: (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => {
     const sub = (_: any, data: any) => cb(data);
     ipcRenderer.on('trial-ended', sub);
@@ -2150,21 +2101,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cardsGet: () => ipcRenderer.invoke('cards:get'),
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => ipcRenderer.invoke('cards:record', id, outcome, meta),
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => ipcRenderer.invoke('funnel:track', eventType, props),
-  funnelLastCheckout: () => ipcRenderer.invoke('funnel:last-checkout'),
   funnelEnabled: () => ipcRenderer.invoke('funnel:enabled'),
   cardsImportLegacy: (legacy: Record<string, unknown>) => ipcRenderer.invoke('cards:import-legacy', legacy),
   onCardsChanged: (cb: (ledger: any) => void) => {
     const sub = (_: any, ledger: any) => cb(ledger);
     ipcRenderer.on('cards:changed', sub);
     return () => ipcRenderer.removeListener('cards:changed', sub);
-  },
-  noticesGetCurrent: () => ipcRenderer.invoke('notices:get-current'),
-  noticesCheckIfDue: () => ipcRenderer.invoke('notices:check-if-due'),
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => ipcRenderer.invoke('notices:record', campaignId, event, meta),
-  onNoticesChanged: (cb: () => void) => {
-    const sub = () => cb();
-    ipcRenderer.on('notices:changed', sub);
-    return () => ipcRenderer.removeListener('notices:changed', sub);
   },
   onTrialStarted: (cb: (data: any) => void) => {
     const sub = (_: any, data: any) => cb(data);
@@ -3775,14 +3717,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const subscription = (_: any, info: { reason: string }) => callback(info);
     ipcRenderer.on('auto-answer:access-required', subscription);
     return () => { ipcRenderer.removeListener('auto-answer:access-required', subscription); };
-  },
-  getAutoAnswerModelStatus: () => ipcRenderer.invoke('auto-answer-model:get-status'),
-  installAutoAnswerModel: () => ipcRenderer.invoke('auto-answer-model:install'),
-  removeAutoAnswerModel: () => ipcRenderer.invoke('auto-answer-model:remove'),
-  onAutoAnswerModelProgress: (callback: (install: AutoAnswerModelInstall) => void) => {
-    const subscription = (_: Electron.IpcRendererEvent, install: AutoAnswerModelInstall) => callback(install);
-    ipcRenderer.on('auto-answer-model:progress', subscription);
-    return () => { ipcRenderer.removeListener('auto-answer-model:progress', subscription); };
   },
   getDirectAssistEnabled: () => ipcRenderer.invoke('get-direct-assist-enabled'),
   setDirectAssistEnabled: (enabled: boolean) => ipcRenderer.invoke('set-direct-assist-enabled', enabled),

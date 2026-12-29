@@ -897,7 +897,7 @@ const NotesActions: React.FC<{
     isRegenerating: boolean;
     showEvidence: boolean;
     /** The template the meeting looks like, when it differs from the one used. */
-    suggestion: { name: string; needsPro: boolean } | null;
+    suggestion: { name: string } | null;
     onRegenerate: () => void;
     onRegenerateAsSuggested: () => void;
     onToggleEvidence: () => void;
@@ -977,9 +977,9 @@ const NotesActions: React.FC<{
                             // Clear glass like its neighbours; on hover a soft ice-blue wash (.mn-suggest, index.css).
                             className="lg-sm mn-suggest max-w-full"
                             onClick={onRegenerateAsSuggested}
-                            disabled={isRegenerating || suggestion.needsPro}
+                            disabled={isRegenerating}
                         >
-                            {suggestion.needsPro ? `${suggestion.name} ${t('notes need Natively Pro')}` : `${t('Regenerate notes as')} ${suggestion.name}`}
+                            {`${t('Regenerate notes as')} ${suggestion.name}`}
                         </LiquidGlassButton>
                     </motion.div>
                 )}
@@ -1390,7 +1390,7 @@ const ToneDropdown: React.FC<{
     );
 };
 
-/** Google's G (as CalendarSettings' GoogleMark). */
+/** Google Calendar's mark. */
 const GoogleG: React.FC<{ size: number }> = ({ size }) => (
     <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" style={{ flexShrink: 0 }}>
         <g transform="matrix(1, 0, 0, 1, 27.009001, -39.238998)">
@@ -1421,7 +1421,7 @@ const AppleMailMark: React.FC = () => {
     );
 };
 
-/** Microsoft's four squares, for Outlook (as CalendarSettings' MicrosoftMark). */
+/** Microsoft Outlook's mark. */
 const MicrosoftMark: React.FC<{ size: number }> = ({ size }) => (
     <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" style={{ flexShrink: 0 }}>
         <path fill="#F25022" d="M2 2h9.5v9.5H2z" />
@@ -2454,7 +2454,6 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     // Set when regenerating AS the auto-detected mode was refused because that mode
     // needs Pro (the same gate as switching to it) — the suggestion then says so
     // instead of spinning and silently doing nothing.
-    const [detectedNeedsPro, setDetectedNeedsPro] = useState(false);
 
     // Regenerate as (2026-10-15): every template the user has, from the Modes
     // Manager. A template main refused for want of Pro (the same gate as the
@@ -2468,24 +2467,6 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
             .catch(() => { /* no picker */ });
         return () => { live = false; };
     }, []);
-    const [templatesNeedingPro, setTemplatesNeedingPro] = useState<ReadonlySet<string>>(() => new Set());
-    const [gatedTemplateName, setGatedTemplateName] = useState<string | null>(null);
-    // A refusal is only remembered until the plan changes: buying Pro, entering
-    // a key, or a trial starting or ending forgets it (main checks again anyway).
-    useEffect(() => {
-        const forget = () => {
-            setTemplatesNeedingPro(new Set());
-            setGatedTemplateName(null);
-            setDetectedNeedsPro(false);
-        };
-        const offs = [
-            window.electronAPI?.onLicenseStatusChanged?.(forget),
-            window.electronAPI?.onTrialStarted?.(forget),
-            window.electronAPI?.onTrialEnded?.(forget),
-        ];
-        return () => { for (const off of offs) { try { off?.(); } catch { /* gone */ } } };
-    }, []);
-
     // Compare (2026-10-15): two versions side by side as A and B, blind until
     // the pick (main: services/meeting/notesCompare.ts).
     const [compare, setCompare] = useState<{ id: string; a: any; b: any } | null>(null);
@@ -2539,19 +2520,6 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
                 await reloadMeeting();
                 await loadNotesVersions();
                 setVersionKey('current');
-                setGatedTemplateName(null);
-                // It went through this time (Pro or a trial since): no longer marked.
-                const okId = opts?.modeId;
-                if (okId) setTemplatesNeedingPro((prev) => { if (!prev.has(okId)) return prev; const next = new Set(prev); next.delete(okId); return next; });
-            } else if (res?.error === 'pro_required') {
-                // From the picker: that template is marked and the page says why.
-                // Otherwise the suggestion's own refusal, as before.
-                const picked = opts?.modeId && opts.modeId !== v3Mode?.detectedModeId
-                    ? templateModes.find((m) => m.id === opts.modeId) : undefined;
-                if (picked) {
-                    setTemplatesNeedingPro((prev) => new Set(prev).add(picked.id));
-                    setGatedTemplateName(picked.name);
-                } else setDetectedNeedsPro(true);
             }
         } catch { /* swallow */ } finally { setIsRegenerating(false); }
     };
@@ -3403,7 +3371,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                 <NotesActions
                                                     isRegenerating={isRegenerating}
                                                     showEvidence={showEvidence}
-                                                    suggestion={suggested ? { name: v3Mode!.detectedModeName!, needsPro: detectedNeedsPro } : null}
+                                                    suggestion={suggested ? { name: v3Mode!.detectedModeName! } : null}
                                                     onRegenerate={() => handleRegenerate()}
                                                     onRegenerateAsSuggested={() => handleRegenerate(v3Mode?.detectedModeId
                                                         ? { modeId: v3Mode.detectedModeId }
@@ -3415,9 +3383,8 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                         options={templatePickerOptions(templateModes, v3Mode)}
                                                         currentName={notesLabel(meeting.detailedSummary)}
                                                         disabled={isRegenerating}
-                                                        needsPro={templatesNeedingPro}
                                                         isLight={isLight}
-                                                        onPick={(opt) => { setGatedTemplateName(null); void handleRegenerate({ modeId: opt.id }); }}
+                                                        onPick={(opt) => { void handleRegenerate({ modeId: opt.id }); }}
                                                         t={t}
                                                     />
                                                     {/* Compare two versions blind: only with an earlier version kept. */}
@@ -3435,18 +3402,6 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                 </NotesActions>
                                             );
                                         })()}
-                                        {gatedTemplateName && (
-                                            <p className="w-full flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-text-secondary">
-                                                <span>{`${gatedTemplateName} ${t('notes need Natively Pro')}`}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => { void window.electronAPI?.openSettingsTab?.('plans'); }}
-                                                    className="text-[12.5px] font-medium text-text-primary hover:underline"
-                                                >
-                                                    {t('See plans')}
-                                                </button>
-                                            </p>
-                                        )}
                                         {v3SummaryStatus && v3SummaryStatus !== 'completed' && (
                                             <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-400">
                                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />

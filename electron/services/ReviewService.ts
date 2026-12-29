@@ -21,7 +21,6 @@ import path from "path"
 import { loadNativeModule } from "../audio/nativeModuleLoader"
 import { nativelyApiBase } from "./nativelyApiBase"
 import { nativelyIdentityHeaders } from "./nativelyIdentity"
-import { noteNoticesVersion } from "./notices/noticeHooks"
 
 const NATIVELY_API_URL = nativelyApiBase()
 const REVIEW_STATE_FILE = "review-state.json"
@@ -86,11 +85,11 @@ export class ReviewService {
         // on to server notices. The fetch calls stay plain fetch(url, ...) so the
         // identity-header contract scan still sees where the headers go.
         try {
-            return noteNoticesVersion(await fetch(url, init))
+            return await fetch(url, init)
         } catch (err: any) {
             if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err
             await new Promise((resolve) => setTimeout(resolve, ReviewService.NETWORK_RETRY_MS))
-            return noteNoticesVersion(await fetch(url, init))
+            return await fetch(url, init)
         }
     }
 
@@ -254,7 +253,7 @@ export class ReviewService {
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)
             const url = `${NATIVELY_API_URL}/api/reviews/prompt-state?${params}`
-            const res = noteNoticesVersion(await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(8000) }))
+            const res = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(8000) })
             if (!res.ok) return
             const data = await res.json()
             if (!data?.state) return
@@ -289,7 +288,7 @@ export class ReviewService {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
-            noteNoticesVersion(await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
+            await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
                 headers,
                 body: JSON.stringify({
@@ -299,7 +298,7 @@ export class ReviewService {
                     event: { type: "session", usage_ms: Math.max(0, usageMs) },
                 }),
                 signal: AbortSignal.timeout(8000),
-            }))
+            })
         } catch {
             // Best-effort.
         }
@@ -309,12 +308,12 @@ export class ReviewService {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
-            noteNoticesVersion(await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
+            await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
                 headers,
                 body: JSON.stringify({ hardware_id: hardwareId, event }),
                 signal: AbortSignal.timeout(8000),
-            }))
+            })
         } catch {
             // Best-effort.
         }
@@ -393,7 +392,7 @@ export class ReviewService {
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)
             const url = `${NATIVELY_API_URL}/api/reviews/prompt-state?${params}`
-            const res = noteNoticesVersion(await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(8000) }))
+            const res = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(8000) })
             if (!res.ok) return { ok: false }
             const data = await res.json()
             return {

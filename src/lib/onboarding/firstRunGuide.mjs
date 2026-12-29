@@ -67,7 +67,7 @@ const ADVANCE = {
   overlay_next: [['overlay', 'answer']],
   answer_shown: [['answer', 'screenshot']],
   screenshot_taken: [['screenshot', 'stop']],
-  notes_next: [['notes', 'surface'], ['notes2', 'plans']],
+  notes_next: [['notes', 'surface'], ['notes2', 'keys']],
   surface_notepad: [['surface', 'start2']],
   note_typed: [['notepad', 'ask']],
   ask_opened: [['ask', 'recipe']],
@@ -103,7 +103,7 @@ export function normalizeGuideState(raw, now) {
     || !(endedMeetingId === null || (typeof endedMeetingId === 'string' && endedMeetingId.length > 0))) {
     return emptyGuideState();
   }
-  const state = { status, step, variant, outcome, startedAt, updatedAt, endedMeetingId, stopLockUntil };
+  const state = { status, step: step === 'plans' ? 'keys' : step, variant, outcome, startedAt, updatedAt, endedMeetingId, stopLockUntil };
   if (status === 'active' && typeof updatedAt === 'number' && now - updatedAt > GUIDE_RESUME_MS) {
     return { ...state, status: 'expired' };
   }
@@ -196,7 +196,7 @@ export function reduceGuide(state, event, now) {
       // A late "nothing saved" never throws away a meeting the notes step already holds.
       if (!id && state.step === notesStep && state.endedMeetingId) return state;
       if (id) return state.step === notesStep && state.endedMeetingId === id ? state : move(state, { step: notesStep, endedMeetingId: id }, now);
-      return move(state, { step: first ? 'surface' : 'plans', endedMeetingId: null }, now);
+      return move(state, { step: first ? 'surface' : 'keys', endedMeetingId: null }, now);
     }
     case 'trial_out':
     case 'trial_unavailable': {
@@ -204,7 +204,7 @@ export function reduceGuide(state, event, now) {
       // the walk (main attaches its own facts; Evin hit this 2026-11-15).
       // Nor is it for someone on their own AI keys: those run the meeting.
       if (!BEFORE_PLANS.includes(state.step) || event.facts?.hasNativelyKey || event.facts?.hasOwnAiKey) return state;
-      return move(state, { step: 'plans', variant: event.type === 'trial_out' ? 'trial_out' : 'no_trial' }, now);
+      return move(state, { step: 'keys', variant: event.type === 'trial_out' ? 'trial_out' : 'no_trial' }, now);
     }
     case 'plan_changed': {
       if (state.step !== 'plans' || !event.facts) return state;
@@ -218,7 +218,7 @@ export function reduceGuide(state, event, now) {
       const edge = (ADVANCE[event.type] ?? []).find(([from]) => from === state.step);
       if (!edge) return state;
       // A new meeting's notes step must never open the old meeting.
-      const patch = edge[1] === 'start2' || edge[1] === 'plans' ? { step: edge[1], endedMeetingId: null } : { step: edge[1] };
+      const patch = edge[1] === 'start2' || edge[1] === 'keys' ? { step: edge[1], endedMeetingId: null } : { step: edge[1] };
       return move(state, patch, now);
     }
   }

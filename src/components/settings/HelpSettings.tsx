@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
-    AppWindow, ArrowRight, AudioLines, Brain, CalendarCheck, Code, Crop, Eye, FileText, FlaskConical, Ghost, Globe, Info,
+    AppWindow, ArrowRight, AudioLines, Brain, Video, Code, Crop, Eye, FileText, FlaskConical, Ghost, Globe, Info,
     Keyboard, LayoutGrid, ListOrdered, Mail, MessageSquareText, MonitorUp, MousePointerClick, Move, NotebookPen, PanelTop,
     Pin, Play, Plug, PointerOff, Search, Share2, ShieldCheck, Smartphone, TextCursorInput, TriangleAlert,
 } from 'lucide-react';
 import { AutoAnswerIcon } from '../AutoAnswerIcon';
-import { ProfileIntelligenceIcon } from '../ProfileIntelligenceIcon';
 import { useT } from '../../i18n';
 import { useShortcuts, type ShortcutConfig } from '../../hooks/useShortcuts';
 import { isMac, isWindows } from '../../utils/platformUtils';
@@ -29,7 +28,7 @@ import {
     type HelpPermission, type HelpPlatform,
 } from '../../lib/helpContent.mjs';
 import {
-    contextUnlocked, modeStep, modelStep, nativelyStep, permissionsStep, profileStep, speechStep, type SetupStep,
+    modelStep, permissionsStep, speechStep, type SetupStep,
 } from '../../lib/helpSetupStatus.mjs';
 import zoomCaptureModeScreenshot from '../../assets/zoom-capture-mode.png';
 import demoVideoThumbnail from '../../assets/demo-video-thumbnail.jpg';
@@ -110,18 +109,14 @@ function currentHelpPlatform(): string {
 type PermissionCheck = { platform?: string; microphone?: string; screen?: string };
 
 interface SetupStatus {
-    natively: SetupStep;
     /** null when the OS check itself failed: the row then says where the setting is. */
     permissions: SetupStep | null;
     speech: SetupStep;
     model: SetupStep;
-    mode: SetupStep;
-    profile: SetupStep;
     /** Every first read has landed (the permission check may also have failed). */
     loaded: boolean;
 }
 
-type ActiveMode = { name?: string; templateType?: string } | null;
 
 /**
  * What Get started reports: the OS permission check the launcher's permissions
@@ -134,11 +129,7 @@ function useSetupStatus(platform: HelpPlatform): SetupStatus {
     const [checkFailed, setCheckFailed] = useState(false);
     const [creds, setCreds] = useState<Record<string, unknown> | null>(null);
     const [llm, setLlm] = useState<{ provider?: string; modelId?: string } | null>(null);
-    const [license, setLicense] = useState<{ isPremium?: boolean } | null>(null);
-    const [trial, setTrial] = useState<{ hasToken?: boolean; expired?: boolean } | null>(null);
     // undefined = still reading; null = read, and nothing is set.
-    const [activeMode, setActiveMode] = useState<ActiveMode | undefined>(undefined);
-    const [profile, setProfile] = useState<{ hasProfile?: boolean } | null | undefined>(undefined);
 
     useEffect(() => {
         const api = window.electronAPI;
@@ -160,65 +151,37 @@ function useSetupStatus(platform: HelpPlatform): SetupStatus {
                 .then((l) => { if (alive) setLlm(l); })
                 .catch(() => {});
         };
-        // Modes and Profile Intelligence: whether the plan opens them (Pro or a
-        // live trial, App.tsx's rule), and what is set in each. A failed read
-        // settles as "nothing set" rather than leaving the row on Checking.
-        const readContext = () => {
-            api?.licenseGetDetails?.()
-                .then((d) => { if (alive) setLicense({ isPremium: !!d?.isPremium }); })
-                .catch(() => { if (alive) setLicense({ isPremium: false }); });
-            (api?.getLocalTrial?.() ?? Promise.resolve({ hasToken: false }))
-                .then((tr) => { if (alive) setTrial(tr ?? { hasToken: false }); })
-                .catch(() => { if (alive) setTrial({ hasToken: false }); });
-            (api?.modesGetActive?.() ?? Promise.resolve(null))
-                .then((m) => { if (alive) setActiveMode(m ?? null); })
-                .catch(() => { if (alive) setActiveMode(null); });
-            (api?.profileGetStatus?.() ?? Promise.resolve(null))
-                .then((p) => { if (alive) setProfile(p ?? null); })
-                .catch(() => { if (alive) setProfile(null); });
-        };
         readPermissions();
         readCredentials();
-        readContext();
-        const onFocus = () => { readPermissions(); readCredentials(); readContext(); };
+        const onFocus = () => { readPermissions(); readCredentials(); };
         window.addEventListener('focus', onFocus);
         const offCreds = api?.onCredentialsChanged?.(readCredentials);
         const offModel = api?.onModelChanged?.(() => readCredentials());
-        const offLicense = api?.onLicenseStatusChanged?.(readContext);
-        const offTrial = api?.onTrialStarted?.(readContext);
         return () => {
             alive = false;
             window.removeEventListener('focus', onFocus);
             offCreds?.();
             offModel?.();
-            offLicense?.();
-            offTrial?.();
         };
     }, []);
 
     return {
-        natively: nativelyStep(creds),
         permissions: checkFailed ? null : permissionsStep(platform, check),
         speech: speechStep(platform, creds),
         model: modelStep(creds, llm),
-        mode: modeStep(contextUnlocked(license, trial), activeMode),
-        profile: profileStep(contextUnlocked(license, trial), profile),
-        loaded: !!creds && !!llm && (!!check || checkFailed)
-            && !!license && !!trial && activeMode !== undefined && profile !== undefined,
+        loaded: !!creds && !!llm && (!!check || checkFailed),
     };
 }
 
 export const HelpSettings: React.FC<{
     onNavigate?: (tab: string) => void;
     /** Hands Settings over to the Modes manager, as the Launcher header's button does. */
-    onOpenModes?: () => void;
     /** Hands Settings over to Profile Intelligence. */
-    onOpenProfile?: () => void;
     /** Starts the first-run guide again from step 1 and closes Settings. */
     onShowGuide?: () => void;
     /** Injectable for the harness and tests; defaults to the running OS. */
     platform?: string;
-}> = ({ onNavigate, onOpenModes, onOpenProfile, onShowGuide, platform = currentHelpPlatform() }) => {
+}> = ({ onNavigate, onShowGuide, platform = currentHelpPlatform() }) => {
     const t = useT();
     const tones = useSettingsTones();
     const { shortcuts } = useShortcuts();
@@ -242,8 +205,6 @@ export const HelpSettings: React.FC<{
                 platform={platform}
                 onNavigate={onNavigate}
                 onShowGuide={onShowGuide}
-                onOpenModes={onOpenModes}
-                onOpenProfile={onOpenProfile}
                 shortcuts={shortcuts}
                 t={t}
                 tones={tones}
@@ -278,13 +239,11 @@ const orList = (items: string[]) => items.join(', ').replace(/, ([^,]*)$/, ' or 
 const HelpPane: React.FC<{
     platform: HelpPlatform;
     onNavigate?: (tab: string) => void;
-    onOpenModes?: () => void;
-    onOpenProfile?: () => void;
     onShowGuide?: () => void;
     shortcuts: ShortcutConfig;
     t: (text: string) => string;
     tones: ReturnType<typeof useSettingsTones>;
-}> = ({ platform, onNavigate, onOpenModes, onOpenProfile, onShowGuide, shortcuts, t, tones }) => {
+}> = ({ platform, onNavigate, onShowGuide, shortcuts, t, tones }) => {
     const facts = getPlatformFacts(platform);
     const rowCopy = getRowCopy(platform);
     const permissions = getPermissions(platform);
@@ -306,13 +265,10 @@ const HelpPane: React.FC<{
     const clip = (id: keyof typeof HELP_CLIPS): HelpClipEntry | null => (facts.clips[id] ? HELP_CLIPS[id] : null);
     const answerClip = clip('answer');
     const autoAnswerClip = clip('autoanswer');
-    const calendarClip = clip('calendar');
     const speechClip = clip('speech');
     const modelClip = clip('model');
     const retrievalClip = clip('retrieval');
     const phoneClip = clip('phone');
-    const modesClip = clip('modes');
-    const profileClip = clip('profile');
     const stealthClip = clip('stealth');
     const verifyClip = clip('verify');
     const notesClip = clip('notes');
@@ -440,7 +396,6 @@ const HelpPane: React.FC<{
                     )}
                     <HelpDefinitions
                         items={[
-                            { term: 'Natively API', detail: 'Nothing to paste. It appears once your Natively key is saved.' },
                             { term: 'Local Models', detail: 'Runs on this computer after a one-time download. Parakeet v2 is English only; v3 is multilingual.' },
                             { term: 'Google Cloud', detail: 'A service-account JSON file, chosen with Select File.' },
                             { term: 'Azure Speech', detail: 'An API key and its Region, such as eastus.' },
@@ -487,7 +442,7 @@ const HelpPane: React.FC<{
                     </p>
                     <HelpDefinitions
                         items={[
-                            { term: 'Background Model', detail: 'Checks whether Auto Answer should answer, makes quick background decisions and runs Fast Response Mode. The Active Model still writes Auto Answer\'s answers. Auto is recommended.' },
+                            { term: 'Background Model', detail: 'Runs quick background tasks and Fast Response Mode. Auto is recommended.' },
                             { term: 'Fast Response Mode', detail: "Text answers from the Background Model instead of the Active Model. On Auto, whichever connected model this computer has measured fastest. AI Providers says when it can't apply." },
                             { term: 'Direct Assist', detail: 'Sends what you type, say or capture straight to the model, unprocessed. In beta.' },
                             { term: 'Custom Providers', detail: <>A cURL command, with <code className="font-mono text-text-primary">{'{{TEXT}}'}</code> where the question goes.</> },
@@ -508,29 +463,15 @@ const HelpPane: React.FC<{
             ),
         },
         {
-            id: 'calendar',
+            id: 'meeting-detection',
             group: 'setup',
-            icon: <CalendarCheck size={20} />,
-            title: t('Calendar'),
-            description: t('Your next meetings, and notes that know which meeting they were.'),
-            keywords: 'google outlook apple ics link events detect meetings zoom teams meet webex start automatically remind shared screens snapshot end automatically',
+            icon: <Video size={20} />,
+            title: t('Detect meetings'),
+            description: t('Offers to start Natively when a call begins in Zoom, Teams, Meet, Webex, Slack or another call app.'),
+            keywords: 'detect meetings zoom teams meet webex start automatically shared screens snapshot end automatically general',
             body: (
                 <>
-                    {calendarClip && <HelpClip clip={calendarClip} label={calendarClip.label} />}
-                    <HelpSteps
-                        steps={[
-                            <>
-                                In <HelpPath parts={['Calendar']} />, press Connect next to Google Calendar, Outlook
-                                {facts.appleCalendar ? ', Apple Calendar' : ''} or a calendar link. Natively only reads your events.
-                            </>,
-                            'Your next meetings appear there and on the Launcher. In Calendar, from 15 minutes before one starts, its Start Natively button starts a session linked to it.',
-                            "A linked session takes the event's title and attendees. Your voice is labelled with your first name, and in a one-to-one the other person's is too.",
-                        ]}
-                    />
-                    <p>
-                        To change the link, press the calendar chip on a meeting's page and pick the event, or Not a calendar
-                        meeting.
-                    </p>
+                    <p>Open <HelpPath parts={['General']} /> to change these settings.</p>
                     <HelpSubhead>Detect meetings</HelpSubhead>
                     <p>
                         On by default, with or without a calendar: when a call starts in Zoom, Teams, Meet, Webex, Slack or another call
@@ -540,7 +481,6 @@ const HelpPane: React.FC<{
                     <HelpDefinitions
                         items={[
                             { term: 'Start automatically', detail: 'Starts after 10 seconds unless you press Not now.' },
-                            { term: 'Remind me before meetings', detail: 'A reminder a few minutes before an event. Shown once a calendar is connected.' },
                             { term: 'End meetings automatically', detail: 'Ends the session when the call ends.' },
                             { term: 'Snapshot shared screens', detail: 'Off by default. When someone else shares a screen in Zoom or Teams, your vision model describes it in the notes. Paused while Undetectable is on.' },
                         ]}
@@ -548,58 +488,6 @@ const HelpPane: React.FC<{
                 </>
             ),
         },
-        {
-            id: 'modes',
-            group: 'setup',
-            icon: <LayoutGrid size={20} />,
-            title: t('Modes'),
-            description: t('Tell Natively how to answer in each kind of meeting.'),
-            keywords: 'prompt real-time reference files documents interview sales template suggestions pro',
-            body: (
-                <>
-                    {modesClip ? (
-                        <HelpClip clip={modesClip} label={modesClip.label} />
-                    ) : (
-                        <p>Open Modes from the grid icon in the Launcher header, pick a mode, write its Real-time prompt, then Set active.</p>
-                    )}
-                    <p>
-                        Reference files give a mode documents to answer from, and Deactivate returns to Natively's default. With a mode
-                        active, suggestions such as Suggest response appear at the top of the overlay.
-                    </p>
-                    <p>
-                        Modes and Profile Intelligence are part of Natively Pro, in <HelpPath parts={['Plans & Billing']} />; a free trial
-                        opens both.
-                    </p>
-                </>
-            ),
-        },
-        {
-            id: 'profile',
-            group: 'setup',
-            icon: <ProfileIntelligenceIcon size={20} />,
-            title: t('Profile Intelligence'),
-            description: t('Answers built from your résumé and the job you want.'),
-            keywords: 'resume cv job description cue cards company intel cover letter interview weakness salary',
-            body: (
-                <>
-                    {profileClip ? (
-                        <HelpClip clip={profileClip} label={profileClip.label} />
-                    ) : (
-                        <p>Open it from the person icon in the Launcher header, and upload your résumé and the job description.</p>
-                    )}
-                    <p>
-                        Only the Looking for work and Technical Interview modes use it. Company Intel researches the company, and Cover
-                        Letter drafts one from both documents.
-                    </p>
-                    <p>
-                        Cue Cards hold the answers only you can give, such as why you left a job or your salary range. Natively drafts the
-                        ones your résumé suggests; a meeting uses an answer once you save it. About you sits at the top: a few lines on
-                        who you are that meeting summaries and live answers read.
-                    </p>
-                </>
-            ),
-        },
-
         // ── In a meeting ──
         {
             id: 'start',
@@ -743,21 +631,14 @@ const HelpPane: React.FC<{
             icon: <AutoAnswerIcon size={20} />,
             title: t('Auto Answer'),
             description: t('Answers as soon as the interviewer finishes a question.'),
-            keywords: 'automatic hands free beta background model active model on-device decision model fine-tuned local api usage',
+            keywords: 'automatic hands free wait silence',
             body: (
                 <>
                     {autoAnswerClip && <HelpClip clip={autoAnswerClip} label={autoAnswerClip.label} />}
                     <p>
                         Turn it on in <HelpPath parts={['General']} />, where it is marked Beta. Each question is answered when it ends,
-                        with nothing to press, and questions meant for someone else in the call are skipped.
+                        with nothing to press, after the configured silence interval.
                     </p>
-                    <HelpDefinitions
-                        items={[
-                            { term: 'Deciding', detail: <>Our on-device Auto Answer model decides on this computer whether a question needs an answer, with no API call. It comes with Natively Pro and Natively API keys; download it in <HelpPath parts={['Intelligence']} />.</> },
-                            { term: 'Checking', detail: <>Moments it isn't sure of, or every moment without it, go to the Background Model in <HelpPath parts={['AI Providers']} />.</> },
-                            { term: 'Answering', detail: 'The Active Model writes the answer, just as it does when you press What to answer? With Fast Response Mode on, the Background Model writes text answers.' },
-                        ]}
-                    />
                     <p>
                         What to answer? still works for anything it didn't answer.
                     </p>
@@ -1187,18 +1068,6 @@ const HelpPane: React.FC<{
                 )}
                 <div className={ROW_GROUP}>
                     <SettingsRow
-                        icon={<NativelyGlyph size={20} />}
-                        title={t('Natively API')}
-                        badge={
-                            <Presence kind="badge" id={status.natively.state === 'todo' ? 'quickest' : null}>
-                                <LiquidGlassBadge variant="neutral">{t('Quickest')}</LiquidGlassBadge>
-                            </Presence>
-                        }
-                        description={t(status.natively.detail)}
-                        descriptionKey={status.natively.state}
-                        control={onNavigate && <GoButton label={t('Plans & Billing')} onClick={go('plans')} />}
-                    />
-                    <SettingsRow
                         icon={<ShieldCheck size={20} />}
                         title={t('Allow permissions')}
                         description={t(status.permissions?.detail ?? rowCopy.permissionsStep)}
@@ -1228,30 +1097,6 @@ const HelpPane: React.FC<{
                         badge={<LiquidGlassBadge variant="neutral">{t('Optional')}</LiquidGlassBadge>}
                         description={t('The overlay, or a notepad on the right of the screen.')}
                         control={onNavigate && <GoButton label={t('Overlay')} onClick={go('overlay')} />}
-                    />
-                    <SettingsRow
-                        icon={<LayoutGrid size={20} />}
-                        title={t('Pick a mode')}
-                        badge={
-                            <Presence kind="badge" id={status.mode.state === 'locked' ? 'pro' : 'optional'}>
-                                <LiquidGlassBadge variant="neutral">{status.mode.state === 'locked' ? t('Pro') : t('Optional')}</LiquidGlassBadge>
-                            </Presence>
-                        }
-                        description={t(status.mode.detail)}
-                        descriptionKey={status.mode.detail}
-                        control={onOpenModes && <GoButton label={t('Modes')} onClick={onOpenModes} />}
-                    />
-                    <SettingsRow
-                        icon={<ProfileIntelligenceIcon size={20} />}
-                        title={t('Add your résumé')}
-                        badge={
-                            <Presence kind="badge" id={status.profile.state === 'locked' ? 'pro' : 'optional'}>
-                                <LiquidGlassBadge variant="neutral">{status.profile.state === 'locked' ? t('Pro') : t('Optional')}</LiquidGlassBadge>
-                            </Presence>
-                        }
-                        description={t(status.profile.detail)}
-                        descriptionKey={status.profile.detail}
-                        control={onOpenProfile && <GoButton label={t('Profile')} onClick={onOpenProfile} />}
                     />
                 </div>
                 </SettingsMotionReady.Provider>

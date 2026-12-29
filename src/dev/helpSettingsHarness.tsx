@@ -88,8 +88,6 @@ const Harness: React.FC = () => (
       <HelpSettings
         platform={platform}
         onNavigate={(tab) => { ((window as any).__nav ??= []).push(tab); }}
-        onOpenModes={() => { ((window as any).__nav ??= []).push('modes-manager'); }}
-        onOpenProfile={() => { ((window as any).__nav ??= []).push('profile-manager'); }}
       />
     </div>
   </div>

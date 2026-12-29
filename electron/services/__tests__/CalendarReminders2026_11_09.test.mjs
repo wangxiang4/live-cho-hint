@@ -53,13 +53,7 @@ test('Off is a setting value: nothing is planned, and the default stays 2 minute
     assert.equal(reminderMinutes(undefined), 2, 'unset: 2 minutes, as before');
     assert.equal(reminderMinutes(-1), 2);
     assert.deepEqual(planReminders([{ id: 'a', startTime: at(NOW + 30 * MIN) }], NOW, 0, new Set()), []);
-    // The setting accepts it, and Settings › Calendar offers it in the same pill row.
     assert.match(read('electron/ipcHandlers.ts'), /REMINDER_SETTING_CHOICES\.includes\(minutes\)/);
-    const ui = read('src/components/settings/CalendarSettings.tsx');
-    assert.match(ui, /\[0, 1, 2, 5\]\.map\(\(m\) =>/);
-    assert.match(ui, /m === 0 \? t\('Off'\)/);
-    // "Off" is already translated (the existing i18n tables).
-    for (const lang of ['es', 'ja', 'ru', 'zh']) assert.match(read(`src/i18n.${lang}.generated.ts`), /"Off": "/, lang);
 });
 
 // ── C3: checked against the wall clock when it fires ────────────────────────
@@ -138,11 +132,9 @@ test('main\'s refresh: never while Undetectable or over a fetch in flight; the t
     }
 });
 
-test('the Launcher\'s minute poll reads Undetectable through a ref, and main wires its own refresh', () => {
+test('the launcher does not poll calendar events, and main still handles previously linked calendars', () => {
     const launcher = read('src/components/Launcher.tsx');
-    assert.match(launcher, /setInterval\(\(\) => \{ if \(isDetectableRef\.current\) fetchEvents\(\); \}, 60000\)/);
-    assert.match(launcher, /isDetectableRef\.current = isDetectable;/);
-    assert.doesNotMatch(launcher, /if \(isDetectable\) fetchEvents\(\)/, 'the stale closure is gone');
+    assert.doesNotMatch(launcher, /getUpcomingEvents|calendarRefresh|fetchEvents/);
     const main = read('electron/main.ts');
     assert.match(main, /calMgr\.startBackgroundRefresh\(\(\) => nativePromptsBlocked\(\(\) => appState\.getUndetectable\(\)\)\)/);
     const resume = main.slice(main.indexOf("powerMonitor.on('resume'"), main.indexOf("powerMonitor.on('suspend'"));

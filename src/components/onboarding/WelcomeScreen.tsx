@@ -57,13 +57,6 @@ export const WelcomeLeft: React.FC<Props> = ({ onGetStarted }) => {
               {tr('Get started')} <ArrowRight size={15} strokeWidth={2} aria-hidden />
             </LavenderButton>
           </motion.div>
-          {/* Said before any meeting: with no AI set up, the first meeting starts
-              the free trial by itself (src/lib/trial/autoTrial.mjs), and that
-              should not come as a surprise. -6 pulls it under the button it
-              belongs to; the column's own gap is for separate things. */}
-          <motion.div {...rise(0.3)} style={{ marginTop: -6, fontSize: 13, fontWeight: 500, letterSpacing: '-0.005em', color: t.quiet }}>
-            {tr('Your 30 free minutes start with your first meeting. No card needed.')}
-          </motion.div>
           {/* For someone who would rather watch first. A quiet text link, not a
               second button, so Get started stays the one thing to press. */}
           <motion.a {...rise(0.34)} href={DEMO_VIDEO_URL} onClick={(e) => { e.preventDefault(); void openDemoVideo(); }}

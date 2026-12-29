@@ -2286,7 +2286,7 @@ export class IntelligenceEngine extends EventEmitter {
         });
     }
 
-    cancelAutomaticAnswer(reason: 'user_barge_in'): boolean {
+    cancelAutomaticAnswer(reason: 'user_barge_in' | 'disabled' | 'meeting_ended'): boolean {
         // The stream has not started yet (parked at the planner/classifier):
         // flag the pending trigger so handleSuggestionTrigger aborts before
         // runWhatShouldISay instead of streaming over the user's own speech.

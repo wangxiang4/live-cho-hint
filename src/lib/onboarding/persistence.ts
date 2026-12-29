@@ -12,7 +12,6 @@
  */
 
 import type { OrchestratorState } from './orchestrator';
-import { resetRendererTrialClaim } from '../trialCampaign.mjs';
 
 const VERSION = '1.0';
 
@@ -29,8 +28,6 @@ const LEGACY = {
   seenProfileOnboarding:'natively_seen_profile_onboarding_v1',
   launchCount:          'natively_launch_count_v2.7',
   appOpensCount:        'natively_app_opens_count',
-  trialPromoTs:         'natively_trial_promo_ts', // read but never written (legacy bug)
-  adsHistory:           'natively_ads_shown_history',
 } as const;
 
 const LEGACY_SWEEP_INTERVAL_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
@@ -71,9 +68,6 @@ export function loadState(): OrchestratorState {
   const base = buildDefaultState();
 
   try {
-    // One-time trial campaign: forget that the trial promo already ran, BEFORE the
-    // orchestrator reads its persisted state (src/lib/trialCampaign.mjs).
-    resetRendererTrialClaim(localStorage);
 
     const raw = localStorage.getItem(KEYS.state);
     const version = localStorage.getItem(KEYS.version);
@@ -162,14 +156,7 @@ function hydrateFromLegacy(base: OrchestratorState): OrchestratorState {
     completed['profile_intelligence'] = Date.now();
   }
 
-  // 4. Trial promo — bug: legacy code wrote but never read. Migrate if present.
-  const trialTs = localStorage.getItem(LEGACY.trialPromoTs);
-  if (trialTs) {
-    const ts = parseInt(trialTs, 10);
-    if (Number.isFinite(ts)) {
-      completed['trial_promo'] = ts;
-    }
-  }
+
 
   // 5. Startup count — take max of two legacy sources
   const legacyLaunch = parseInt(localStorage.getItem(LEGACY.launchCount) || '0', 10);
@@ -178,20 +165,6 @@ function hydrateFromLegacy(base: OrchestratorState): OrchestratorState {
     Number.isFinite(legacyLaunch) ? legacyLaunch : 0,
     Number.isFinite(legacyOpens) ? legacyOpens : 0,
   );
-
-  // 6. Ad history — parse JSON array of ad IDs
-  try {
-    const adsRaw = localStorage.getItem(LEGACY.adsHistory);
-    if (adsRaw) {
-      const ads = JSON.parse(adsRaw);
-      if (Array.isArray(ads)) {
-        const now = Date.now();
-        ads.forEach((id: string) => {
-          lastShownTimes[id] = now;
-        });
-      }
-    }
-  } catch { /* malformed history — skip */ }
 
   return {
     ...base,
@@ -221,7 +194,6 @@ function maybeSweepLegacyKeys(): void {
     ).length > 0;
     if (!anyCompleted) return;
 
-    localStorage.removeItem(LEGACY.trialPromoTs);
     localStorage.removeItem(LEGACY.permsShown);
     localStorage.removeItem(LEGACY.seenModesOnboarding);
     localStorage.removeItem(LEGACY.seenProfileOnboarding);

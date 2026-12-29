@@ -282,7 +282,7 @@ export class IntelligenceManager extends EventEmitter {
     }
 
     /** Barge-in: abort the streaming AUTOMATIC answer only. See IntelligenceEngine.cancelAutomaticAnswer. */
-    cancelAutomaticAnswer(reason: 'user_barge_in'): boolean {
+    cancelAutomaticAnswer(reason: 'user_barge_in' | 'disabled' | 'meeting_ended'): boolean {
         return this.engine.cancelAutomaticAnswer(reason);
     }
 

@@ -6,7 +6,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '../../i18n';
-import { startCoverage, trialEventFromLocal } from '../../lib/onboarding/firstRunGuide.mjs';
 import { GuideCard } from './GuideCard';
 import { GuideGlass } from './GuideGlass';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
@@ -18,11 +17,10 @@ const STEP_ANCHOR: Partial<Record<string, string>> = {
   surface: '[data-guide="surface-switch"]',
   start2: '[data-guide="start"]',
   notes2: '[data-guide="meeting-tabs"]',
-  plans: '[data-guide="nav-plans"]',
   keys: '[data-guide="nav-ai-providers"]',
 };
 /** The Settings tab each Settings-side step opens. */
-const SETTINGS_TAB: Partial<Record<string, string>> = { surface: 'overlay', plans: 'plans', keys: 'ai-providers' };
+const SETTINGS_TAB: Partial<Record<string, string>> = { surface: 'overlay', keys: 'ai-providers' };
 /** How long a step's control may be off screen before the way back shows. */
 const OFF_SCREEN_MS = 1200;
 /** How long a notes step waits for main's saved meeting before offering to go on.
@@ -48,33 +46,6 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
     if (!active) return;
     const off = window.electronAPI?.onMeetingStateChanged?.(({ isActive }) => {
       dispatch({ type: isActive ? 'meeting_started' : 'meeting_stopped' });
-    });
-    return () => { off?.(); };
-  }, [active, dispatch]);
-
-  // No trial to cover the meeting: used up, already claimed on this device, or
-  // the automatic start failed. Step 1 must not promise one; go to the plans
-  // step. Asked of main each time, not read from a cache that may not be filled yet.
-  // Step 1's line says what covers the meeting: a running trial, else a paid key.
-  const [coverage, setCoverage] = useState<'trial' | 'plan'>('trial');
-  useEffect(() => {
-    if (step !== 'start') return;
-    let alive = true;
-    const api = window.electronAPI;
-    Promise.all([api?.getLocalTrial?.().catch(() => null), api?.getStoredCredentials?.().catch(() => null)])
-      .then(([local, creds]) => {
-        if (!alive) return;
-        setCoverage(startCoverage({ trial: local ?? null, hasNativelyKey: !!creds?.hasNativelyKey }));
-        const ev = trialEventFromLocal(local);
-        if (ev) dispatch({ type: ev });
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [step, dispatch]);
-  useEffect(() => {
-    if (!active) return;
-    const off = window.electronAPI?.onTrialAutoStart?.((data) => {
-      if (data.state === 'failed') dispatch({ type: 'trial_unavailable' });
     });
     return () => { off?.(); };
   }, [active, dispatch]);
@@ -145,9 +116,7 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
         width={330}
         stepId="start"
         title={tr('Start your first meeting.')}
-        body={coverage === 'plan'
-          ? tr('Your plan covers it. Start now: the Natively demo plays in your browser so you can watch it work.')
-          : tr('Your free trial covers it. Start now: the Natively demo plays in your browser so you can watch it work.')}
+        body={tr('Start a meeting to try the overlay and its answer controls.')}
         waiting={tr('Waiting for you')}
         done={justDone}
         onSkip={skip}

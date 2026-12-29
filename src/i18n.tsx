@@ -19,10 +19,7 @@ import { ANSWER_LENGTH_RU, ANSWER_LENGTH_ZH, ANSWER_LENGTH_JA, ANSWER_LENGTH_ES,
 import { ANSWER_START_IN_VIEW_RU, ANSWER_START_IN_VIEW_ZH, ANSWER_START_IN_VIEW_JA, ANSWER_START_IN_VIEW_ES, ANSWER_START_IN_VIEW_PT } from './i18n.answerStartInView';
 import { OVERLAY_TEXT_SIZE_RU, OVERLAY_TEXT_SIZE_ZH, OVERLAY_TEXT_SIZE_JA, OVERLAY_TEXT_SIZE_ES, OVERLAY_TEXT_SIZE_PT } from './i18n.overlayTextSize';
 import { COHERE_SPEECH_RU, COHERE_SPEECH_ZH, COHERE_SPEECH_JA, COHERE_SPEECH_ES, COHERE_SPEECH_PT } from './i18n.cohereSpeech';
-import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES, KEY_RESEND_PT } from './i18n.keyResend';
-import { KEY_ARRIVAL_RU, KEY_ARRIVAL_ZH, KEY_ARRIVAL_JA, KEY_ARRIVAL_ES, KEY_ARRIVAL_PT } from './i18n.keyArrival';
 import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_PT } from './i18n.ownKeyRefused';
-import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
 import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 import { XMAS_THEME_RU, XMAS_THEME_ZH, XMAS_THEME_JA, XMAS_THEME_ES, XMAS_THEME_PT } from './i18n.xmasTheme';
 
@@ -81,10 +78,10 @@ const RU: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_RU,
     ...OVERLAY_TEXT_SIZE_RU,
     ...COHERE_SPEECH_RU,
-    ...KEY_RESEND_RU,
-    ...KEY_ARRIVAL_RU,
+
+
     ...OWN_KEY_REFUSED_RU,
-    ...PURCHASE_REASON_RU,
+
     ...FOUND_US_RU,
     ...XMAS_THEME_RU,
     // ── Settings sidebar / navigation ──
@@ -342,10 +339,10 @@ const ZH: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_ZH,
     ...OVERLAY_TEXT_SIZE_ZH,
     ...COHERE_SPEECH_ZH,
-    ...KEY_RESEND_ZH,
-    ...KEY_ARRIVAL_ZH,
+
+
     ...OWN_KEY_REFUSED_ZH,
-    ...PURCHASE_REASON_ZH,
+
     ...FOUND_US_ZH,
     ...XMAS_THEME_ZH,
     'Language': '语言',
@@ -378,10 +375,10 @@ const JA: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_JA,
     ...OVERLAY_TEXT_SIZE_JA,
     ...COHERE_SPEECH_JA,
-    ...KEY_RESEND_JA,
-    ...KEY_ARRIVAL_JA,
+
+
     ...OWN_KEY_REFUSED_JA,
-    ...PURCHASE_REASON_JA,
+
     ...FOUND_US_JA,
     ...XMAS_THEME_JA,
     'Language': '言語',
@@ -413,10 +410,10 @@ const ES: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_ES,
     ...OVERLAY_TEXT_SIZE_ES,
     ...COHERE_SPEECH_ES,
-    ...KEY_RESEND_ES,
-    ...KEY_ARRIVAL_ES,
+
+
     ...OWN_KEY_REFUSED_ES,
-    ...PURCHASE_REASON_ES,
+
     ...FOUND_US_ES,
     ...XMAS_THEME_ES,
     'Language': 'Idioma',
@@ -448,10 +445,10 @@ const PT: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_PT,
     ...OVERLAY_TEXT_SIZE_PT,
     ...COHERE_SPEECH_PT,
-    ...KEY_RESEND_PT,
-    ...KEY_ARRIVAL_PT,
+
+
     ...OWN_KEY_REFUSED_PT,
-    ...PURCHASE_REASON_PT,
+
     ...FOUND_US_PT,
     ...XMAS_THEME_PT,
     'Language': 'Idioma',

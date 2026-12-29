@@ -21,26 +21,6 @@ export function gatherMainLegacy(): LegacyCardHistory {
     console.warn('[CardLedger] Review history not imported:', e?.message);
   }
 
-  // Donation ledger: a (presumed) donation retires the support card; past
-  // showings become strikes.
-  try {
-    const { DonationManager } = require('../../DonationManager');
-    const d = DonationManager.getInstance().getDonationState();
-    if (d?.hasDonated === true) legacy.donated = true;
-    if (typeof d?.lifetimeShows === 'number') legacy.donationShows = d.lifetimeShows;
-    if (typeof d?.lastShownAt === 'number') legacy.donationLastShownAt = d.lastShownAt;
-  } catch (e: any) {
-    console.warn('[CardLedger] Donation history not imported:', e?.message);
-  }
-
-  // One free trial per device: once claimed, the trial promo never returns.
-  try {
-    const { CredentialsManager } = require('../CredentialsManager');
-    if (CredentialsManager.getInstance().getTrialClaimed() === true) legacy.trialClaimed = true;
-  } catch (e: any) {
-    console.warn('[CardLedger] Trial claim not imported:', e?.message);
-  }
-
   return legacy;
 }
 

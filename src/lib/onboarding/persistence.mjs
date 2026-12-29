@@ -19,8 +19,6 @@ const LEGACY = {
   seenProfileOnboarding:'natively_seen_profile_onboarding_v1',
   launchCount:          'natively_launch_count_v2.7',
   appOpensCount:        'natively_app_opens_count',
-  trialPromoTs:         'natively_trial_promo_ts',
-  adsHistory:           'natively_ads_shown_history',
 };
 
 const LEGACY_SWEEP_INTERVAL_MS = 60 * 24 * 60 * 60 * 1000;
@@ -116,33 +114,12 @@ function hydrateFromLegacy(base) {
     completed['profile_intelligence'] = Date.now();
   }
 
-  const trialTs = localStorage.getItem(LEGACY.trialPromoTs);
-  if (trialTs) {
-    const ts = parseInt(trialTs, 10);
-    if (Number.isFinite(ts)) {
-      completed['trial_promo'] = ts;
-    }
-  }
-
   const legacyLaunch = parseInt(localStorage.getItem(LEGACY.launchCount) || '0', 10);
   const legacyOpens = parseInt(localStorage.getItem(LEGACY.appOpensCount) || '0', 10);
   const startupCount = Math.max(
     Number.isFinite(legacyLaunch) ? legacyLaunch : 0,
     Number.isFinite(legacyOpens) ? legacyOpens : 0,
   );
-
-  try {
-    const adsRaw = localStorage.getItem(LEGACY.adsHistory);
-    if (adsRaw) {
-      const ads = JSON.parse(adsRaw);
-      if (Array.isArray(ads)) {
-        const now = Date.now();
-        ads.forEach((id) => {
-          lastShownTimes[id] = now;
-        });
-      }
-    }
-  } catch { /* malformed history — skip */ }
 
   return { ...base, completed, lastShownTimes, startupCount };
 }
@@ -158,7 +135,6 @@ function maybeSweepLegacyKeys() {
     ).length > 0;
     if (!anyCompleted) return;
 
-    localStorage.removeItem(LEGACY.trialPromoTs);
     localStorage.removeItem(LEGACY.permsShown);
     localStorage.removeItem(LEGACY.seenModesOnboarding);
     localStorage.removeItem(LEGACY.seenProfileOnboarding);

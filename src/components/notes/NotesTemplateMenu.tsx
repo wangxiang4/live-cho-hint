@@ -29,9 +29,8 @@ export const NotesTemplateMenu: React.FC<{
     modes: TemplateOption[];
     disabled: boolean;
     /** Template and mode ids main refused for want of Pro. */
-    needsPro: ReadonlySet<string>;
     onPick: (pick: TemplatePick) => void;
-}> = ({ currentName, currentTemplateId, modes, disabled, needsPro, onPick }) => {
+}> = ({ currentName, currentTemplateId, modes, disabled, onPick }) => {
     const [open, setOpen] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
 
@@ -47,7 +46,6 @@ export const NotesTemplateMenu: React.FC<{
     const pick = (p: TemplatePick) => { setOpen(false); onPick(p); };
     const row = 'w-full h-7 flex items-center gap-2 px-2 rounded-lg text-[13px] text-left transition-colors np-wash';
     const label = 'px-2 pt-2 pb-1 text-[11px] font-medium';
-    const pro = <span className="ml-auto pl-2 text-[11px] shrink-0" style={ink('--np-ink-tertiary')}>Needs Pro</span>;
 
     return (
         <div ref={rootRef} className="relative">
@@ -74,7 +72,7 @@ export const NotesTemplateMenu: React.FC<{
                     <button key={t.id} type="button" role="menuitemradio" aria-checked={t.id === currentTemplateId} onClick={() => pick({ kind: 'template', id: t.id, name: t.name })} className={row} style={ink('--np-ink')}>
                         <FileText className="w-4 h-4 shrink-0" strokeWidth={1.75} style={ink('--np-ink-secondary')} />
                         <span className="flex-1 min-w-0 truncate">{t.name}</span>
-                        {needsPro.has(t.id) ? pro : t.id === currentTemplateId && <Check className="w-4 h-4 shrink-0" strokeWidth={2} style={ink('--np-accent')} />}
+                        {t.id === currentTemplateId && <Check className="w-4 h-4 shrink-0" strokeWidth={2} style={ink('--np-accent')} />}
                     </button>
                 ))}
                 <button type="button" role="menuitem" onClick={() => pick({ kind: 'gallery' })} className={row} style={ink('--np-ink')}>
@@ -90,7 +88,7 @@ export const NotesTemplateMenu: React.FC<{
                                 <button key={m.id} type="button" role="menuitemradio" aria-checked={on} onClick={() => pick({ kind: 'mode', option: m })} className={row} style={ink('--np-ink')}>
                                     <span className="w-4 shrink-0" aria-hidden />
                                     <span className="flex-1 min-w-0 truncate">{m.name}</span>
-                                    {needsPro.has(m.id) ? pro : on && <Check className="w-4 h-4 shrink-0" strokeWidth={2} style={ink('--np-accent')} />}
+                                    {on && <Check className="w-4 h-4 shrink-0" strokeWidth={2} style={ink('--np-accent')} />}
                                 </button>
                             );
                         })}

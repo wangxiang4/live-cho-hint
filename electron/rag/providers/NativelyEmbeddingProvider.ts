@@ -5,7 +5,6 @@ import { embeddingSpaceKey } from '../embeddingSpace';
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
 import { nativelyApiBase } from '../../services/nativelyApiBase';
 import { nativelyIdentityHeaders } from '../../services/nativelyIdentity';
-import { noteNoticesVersion } from '../../services/notices/noticeHooks';
 
 /**
  * Natively-managed embeddings via POST /v1/embed.
@@ -162,7 +161,6 @@ export class NativelyEmbeddingProvider implements IEmbeddingProvider {
       err.retryable = true;
       throw err;
     }
-    noteNoticesVersion(res);
 
     if (!res.ok) {
       // The server classifies its own failures (`retryable`, `retry_after`,

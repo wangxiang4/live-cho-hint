@@ -36,7 +36,6 @@ test('the launcher no longer shows Coming up today, Catch up or Yours to do (202
     assert.ok(!used.has(gone), `still shown: ${gone}`);
   }
   assert.doesNotMatch(launcher, /assistGetCatchUp|assistGetDailyBrief|assistGetMeetingBrief/);
-  assert.doesNotMatch(read('components/settings/CalendarSettings.tsx'), /Catch up after back-to-back meetings/);
 });
 
 test('every language has every row, translated', () => {

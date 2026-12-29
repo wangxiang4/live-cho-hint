@@ -21,21 +21,17 @@ import { configureGuideStore, dispatchGuideFromWindow, getGuideState, guideScree
 import { DEMO_VIDEO_URL, demoFilmOpenOptions } from '../src/lib/demoVideoUrl';
 import { hasOwnAiKey, resolveExpiredTrial } from '../src/lib/trialPolicy.mjs';
 import { CARDS, OUTCOMES } from '../src/lib/cards/cardPolicy.mjs';
-import { TRIAL_CAMPAIGN, TRIAL_PROMO_ID, runTrialCampaignReset } from '../src/lib/trialCampaign.mjs';
 import { autoTrialFollowUp, runAutoTrial, shouldAutoStartTrial } from '../src/lib/trial/autoTrial.mjs';
 import { shouldEndTrialForUsedAllowance, isTrialAllowanceLow } from '../src/lib/trial/trialAllowance.mjs';
 import { onNativelyPlanLimit } from './llm/nativelyPlanLimitEvents';
 import { stripGistTrailer } from '../src/lib/displayMarkup';
 import { CardLedger } from './services/cards/CardLedger';
-import { NoticeService } from './services/notices/NoticeService';
-import { noteNoticesVersion } from './services/notices/noticeHooks';
 import { funnelTelemetry } from './services/FunnelTelemetry';
 import { checkFunnelProps, SURFACES as FUNNEL_SURFACES } from '../src/lib/funnel/funnelCatalog.mjs';
-import { mapTrialStartResult, resolveEntitlement, resolveMeetingAi, trialCardActionForChoice, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
+import { resolveEntitlement, resolveMeetingAi, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
 import { loadNativeModule } from './audio/nativeModuleLoader';
 import { classifyAnswerPress } from '../src/lib/funnel/answerPress.mjs';
 /** Where a trial's hardware id came from when LicenseManager's native module gave none (funnel trial_start_result.hwid_from). */
-type TrialHwidFrom = 'native_reload' | 'ioreg' | 'registry' | 'machine_id_file' | 'none';
 import { nativePromptsBlocked, UNDETECTABLE_REFUSAL_ERROR, UNDETECTABLE_REFUSAL_MESSAGES } from './services/stealthPromptGate';
 import { TEXT_PLACEHOLDER_RE } from './utils/curlPlaceholderPolicy';
 import { routeOverlayUiAction } from './utils/overlayUiActionRouter';
@@ -221,8 +217,7 @@ import { nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
 import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
-import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
-import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
+import { createIpCountryLookup } from '../src/lib/ipCountry.mjs';
 import { savedKeyKinds } from './services/savedNativelyKey';
 import { normalizeContactEmail } from '../src/lib/reviewContactEmail.mjs';
 // The user's own changes: setting_changed by:'user' (synchronous calls only).
@@ -565,76 +560,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       apiKey: nativelyKey && nativelyKey !== TRIAL_SENTINEL_KEY ? nativelyKey : undefined,
     };
   });
-  /** Where in the app something was clicked, when the renderer says; 'other' when it does not. */
-  const funnelSurface = (v: unknown): string =>
-    typeof v === 'string' && (FUNNEL_SURFACES as readonly string[]).includes(v) ? v : 'other';
-
-  /**
-   * Remove the Pro-only profile data a free trial left behind (résumé/JD
-   * documents, their indexes and profile packs). Meetings, transcripts and
-   * recordings are never touched. Callers decide WHEN: settleExpiredTrial (the
-   * expiry, once) and trial:end-byok ("Use my own API keys").
-   */
-  const wipeTrialProfileData = (): { success: boolean; failed: string[] } => {
-    // Every step runs, and every step that fails is named: a wipe that left
-    // data behind must never read as success (toaster policy §5 row 5).
-    const failed: string[] = [];
-    const step = (name: string, fn: () => void) => {
-      try { fn(); } catch (e: any) {
-        failed.push(name);
-        console.warn(`[IPC] trial wipe: ${name} failed:`, e?.message || e);
-      }
-    };
-
-    // Profile raw-text indexes hold the résumé/JD text and vectors; clear them even if the orchestrator is absent.
-    step('raw-indexes', () => require('./services/knowledge/v3ProfileSources').wipeProfileRawIndexes());
-
-    // 1. Disable knowledge mode + wipe orchestrator in-memory caches. No
-    //    orchestrator (not initialised, or an open-source build) is nothing to wipe.
-    step('knowledge', () => {
-      const orchestrator = appState.getKnowledgeOrchestrator();
-      if (!orchestrator) return;
-      orchestrator.setKnowledgeMode(false);
-      const { DocType } = require('../premium/electron/knowledge/types');
-      orchestrator.deleteDocumentsByType(DocType.RESUME);
-      orchestrator.deleteDocumentsByType(DocType.JD);
-      // …and their raw-text indexes (text + vectors under profile:<kind>:<version>).
-      try { require('./services/knowledge/v3ProfileSources').kickProfileRawIndex(orchestrator); } catch { /* a re-index kick, not a wipe */ }
-    });
-
-    // 2. Wipe Pro-specific SQLite tables, one statement each: a multi-statement
-    //    exec stops at its first error, so one missing table used to leave the
-    //    rest untouched. A table that does not exist holds nothing to wipe.
-    //    NOT wiped: meetings, transcripts, audio chunks (user's own recordings)
-    const sqliteDb = (() => { try { return DatabaseManager.getInstance().getDb(); } catch { return null; } })();
-    if (sqliteDb) {
-      for (const table of ['company_dossiers', 'knowledge_documents', 'resume_nodes', 'user_profile']) {
-        step(`sqlite:${table}`, () => {
-          try { sqliteDb.exec(`DELETE FROM ${table};`); }
-          catch (e: any) { if (!/no such table/i.test(String(e?.message))) throw e; }
-        });
-      }
-    }
-
-    // 2a. "Cue Cards": what the user wrote about themselves, drafts included.
-    step('own-answers', () => (require('./services/knowledge/OwnAnswersStore') as typeof import('./services/knowledge/OwnAnswersStore')).wipeOwnAnswers());
-
-    // 2b. PII BACKSTOP (2026-07-02): also wipe the profile OKF packs (name/
-    //     companies/education) — the raw DELETE above does not cover the
-    //     knowledge_sources/packs/cards rows.
-    step('profile-packs', () => {
-      const { ProfilePackBuilder } = require('./services/knowledge/ProfilePackBuilder') as typeof import('./services/knowledge/ProfilePackBuilder');
-      ProfilePackBuilder.getInstance().deleteAllProfilePacks();
-    });
-
-    return { success: failed.length === 0, failed };
-  };
-
-  // Trials whose expiry wipe already ran in this process. The persisted
-  // once-marker is the real record; this keeps the wipe to once per launch
-  // when the settings store cannot write it (degraded) or a step failed.
-  const expiryWipeAttempted = new Set<string>();
-
   // endExpiredTrialRuntime, once defined below (settleExpiredTrial is defined
   // first and can run during set-up, before that const exists).
   let standDownTrialRoute: ((reason: string, opts?: { orphan?: boolean }) => Promise<boolean>) | null = null;
@@ -716,34 +641,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       // A trial user who saved a free (Standard) key, or whose licence was
       // revoked during the trial, skips endExpiredTrialRuntime's clean-up.
       try { standDownIfNoPro('trial ended'); } catch { /* best effort; the read-time checks still hold */ }
-      if (decision.wipe && !expiryWipeAttempted.has(trialId)) {
-        expiryWipeAttempted.add(trialId);
-        // What there was to remove, read before the wipe. A user on their own
-        // AI keys gets no "Trial ended" card (resolveExpiredTrial), so without
-        // the overlay notice their résumé disappeared without a word. Read from
-        // the table the wipe empties, so a trial that ran out while the app was
-        // closed counts too (the knowledge engine may not be loaded yet at the
-        // startup read); the engine's own state covers a database it cannot open.
-        let had = { resume: false, jd: false };
-        try {
-          const db = DatabaseManager.getInstance().getDb();
-          const rows = db?.prepare?.("SELECT type, COUNT(*) AS n FROM knowledge_documents WHERE type IN ('resume', 'job_description') GROUP BY type").all?.() as Array<{ type: string; n: number }> | undefined;
-          for (const row of rows ?? []) {
-            if (row.type === 'resume' && row.n > 0) had.resume = true;
-            if (row.type === 'job_description' && row.n > 0) had.jd = true;
-          }
-        } catch { /* no such table yet: nothing was uploaded */ }
-        try {
-          const status = appState.getKnowledgeOrchestrator()?.getStatus?.();
-          had = { resume: had.resume || status?.hasResume === true, jd: had.jd || status?.hasActiveJD === true };
-        } catch { /* the table is the record */ }
-        const wiped = wipeTrialProfileData();
-        if (wiped.success) sm.set('trialExpiryWipedFor', trialId);
-        // Only when the steps that delete them ran clean: never say "removed" about a file still there.
-        if ((had.resume || had.jd) && !wiped.failed.includes('knowledge') && !wiped.failed.includes('sqlite:knowledge_documents')) {
-          noteProStandDown({ removedResume: had.resume, removedJd: had.jd });
-        }
-      }
       if (decision.clearToken) {
         // Stand the trial's route down BEFORE the token goes: endExpiredTrialRuntime
         // needs the token to act, so clearing it first stranded the sentinel for
@@ -801,7 +698,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     healOrphanedTrialSentinel('credentials changed');
     // Server notices: a new key, trial or licence may be offered other
     // messages. Cheap; checks only when the caller's identity really changed.
-    try { NoticeService.getInstance().noteCredentialsChanged(); } catch { /* best effort */ }
   };
 
   // Separate from credentials-changed: a refreshed catalogue is not a credential
@@ -1298,7 +1194,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (settings.set('answerLength', 'shorter')) settings.set('shortAnswerDefaultApplied', true);
     }
     registerAnswerLengthProvider(() =>
-      effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), isProOrTrialActive()));
+      effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), true));
   } catch (e: any) {
     console.warn('[IPC] Answer length not wired, answers stay Smart:', e?.message || e);
   }
@@ -1692,7 +1588,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         // licence is the Pro app, not AI access).
         settleExpiredTrial('licence activated');
         // The Auto Answer offer card (Evin 2026-12-13): only when the licence that holds now is Pro.
-        if (isPremiumNow) { try { appState.noteAutoAnswerOffer?.('pro_licence_activated'); } catch { /* no offer card */ } }
       }
       return result;
     } catch (err: any) {
@@ -8851,77 +8746,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     return saved ? { success: true } : { success: false, error: 'Could not save the Auto Answer wait time.' };
   });
 
-  // Who may run Auto Answer, and whether this user's meetings are shared
-  // (autoAnswerAccess.ts). basis 'pro' | 'sharing' | 'none'.
-  safeHandle('auto-answer:get-access', async () => {
-    const SettingsManager = require('./services/SettingsManager').SettingsManager;
-    const consent = SettingsManager.getInstance().get('autoAnswerTrainingConsent') ?? null;
-    const access = appState.getAutoAnswerAccess();
-    return { available: appState.isAutoAnswerAvailable(), allowed: access.allowed, basis: access.basis, uploads: access.uploads, consent, enabled: appState.getAutoAnswerEnabled() };
-  });
-
-  // Agree to share (free users: unlocks Auto Answer; Pro: the opt-in), or withdraw.
-  // Withdrawing for a free user leaves the toggle as it is but Auto Answer stops
-  // (isAutoAnswerActive), and nothing more is uploaded.
-  safeHandle('auto-answer:set-training-consent', async (_, granted: boolean) => {
-    const ok = appState.setAutoAnswerTrainingConsent(Boolean(granted));
-    return ok ? { success: true } : { success: false, error: 'Settings store is unavailable; the change was not saved.' };
-  });
-
-  // The Auto Answer model: a paid, private download for API keys and Pro
-  // (premium/electron/autoAnswer/decider/deciderModelInstaller.ts), and its
-  // before/after judge-call card (deciderSavings.ts, numbers only).
-  // judgeViaNatively: Natively API is the selected AI (or the judge's only
-  // route), so the card's estimate says "Natively API" instead of a model
-  // name (Evin 2026-11-14), even when another key would judge first.
-  const autoAnswerModelState = () => {
-    const llm = appState.processingHelper?.getLLMHelper?.();
-    return {
-      install: appState.deciderInstaller().status(),
-      savings: appState.deciderSavings().summary(),
-      judgeViaNatively: llm?.getCurrentModelId?.() === 'natively' || llm?.judgeRunsOnNatively?.() === true,
-    };
-  };
-  safeHandle('auto-answer-model:get-status', async () => autoAnswerModelState());
-  safeHandle('auto-answer-model:install', async () => {
-    appState.noteAutoAnswerModelRequested();
-    await appState.installAutoAnswerModel();
-    return autoAnswerModelState();
-  });
-  safeHandle('auto-answer-model:remove', async () => {
-    // Remove means remove: the background install (2026-12-12) never brings it back.
-    appState.noteAutoAnswerModelRemoved();
-    // Stop the worker first: Windows will not delete a graph a process still has open.
-    appState.resetAutoAnswerDecider();
-    const installer = appState.deciderInstaller();
-    installer.remove();
-    // usableDir: an older copy kept deciding while an update downloaded is removed the same way.
-    const left = () => installer.usableDir?.() ?? installer.installedDir();
-    if (left()) {
-      await new Promise((r) => setTimeout(r, 3500)); // the utility process's stop grace (deciderUtilityHost.ts)
-      installer.remove();
-    }
-    if (!left()) appState.deciderSavings().markRemoved();
-    return autoAnswerModelState();
-  });
-
-  // The Auto Answer offer card after a purchase or the own-keys choice (services/autoAnswerOffer.ts).
-  safeHandle('auto-answer:offer', async () => appState.getAutoAnswerOffer());
-  safeHandle('auto-answer:offer-accept', async (_, shown: unknown, share: unknown) => appState.acceptAutoAnswerOffer(shown, share === true));
-  safeHandle('auto-answer:offer-close', async (_, never: unknown) => { appState.closeAutoAnswerOffer(never === true); return { success: true }; });
-
   safeHandle('set-auto-answer-enabled', async (_, enabled: boolean) => {
-    // Auto Answer is Pro or trial, or free with training-data sharing
-    // (premium/electron/autoAnswer/autoAnswerAccess.ts). Switching off is always free.
-    if (enabled) {
-      const access = appState.getAutoAnswerAccess();
-      if (!access.allowed && access.error === 'auto_answer_unavailable') {
-        return { success: false, error: access.error, message: 'Auto Answer is not part of this build.' };
-      }
-      if (!access.allowed) {
-        return { success: false, error: access.error, message: 'Auto Answer is part of Natively Pro. You can also use it for free by sharing the transcripts of meetings where it runs.' };
-      }
-    }
     const persisted = asUser(() => appState.setAutoAnswerEnabled(Boolean(enabled)));
     return persisted
       ? { success: true }
@@ -9958,13 +9783,12 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { registeredInstructionsSetLength } = require('./llm/userInstructionContract') as typeof import('./llm/userInstructionContract');
       setByRealtimePrompt = registeredInstructionsSetLength(null);
     } catch { /* reads as not set: the row shows the setting's own line */ }
-    return { value: effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), isProOrTrialActive()), setByRealtimePrompt };
+    return { value: effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), true), setByRealtimePrompt };
   });
 
   safeHandle('answer-length:set', async (_, value: unknown) => {
     const { isAnswerLength } = require('./llm/answerLength') as typeof import('./llm/answerLength');
     if (!isAnswerLength(value)) return { success: false, error: 'invalid_value' };
-    if (value !== 'smart' && !isProOrTrialActive()) return proRefusal();
     if (!SettingsManager.getInstance().set('answerLength', value)) {
       return { success: false, error: 'settings_store_degraded' };
     }
@@ -14103,8 +13927,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (apiKey && !keyRejection && apiKey !== TRIAL_SENTINEL_KEY) {
         // Never a blocker for the key save.
         try {
-          if (keyAuthenticated) appState.rememberAcceptedNativelyKey?.(apiKey);
-          appState.noteAutoAnswerOffer?.('natively_key_activated');
         } catch { /* no offer card */ }
       }
 
@@ -14149,56 +13971,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     return sendCurrentDiagnosticReport();
   });
 
-  safeHandle('get-natively-plans', async () => {
-    try {
-      const cached = _plansCache.get('plans');
-      if (cached && Date.now() - cached.ts < PLANS_CACHE_TTL_MS) return cached.data;
-
-      const res = await fetch(`${NATIVELY_API_BASE}/v1/plans`, {
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as any;
-        return { ok: false, error: body.error || 'request_failed', status: res.status };
-      }
-      const data = (await res.json()) as any;
-      const result = { ok: true, ...data };
-      _plansCache.set('plans', { data: result, ts: Date.now() });
-      return result;
-    } catch (error: any) {
-      // Serve a stale catalog over an error: the table degrades to whatever it
-      // last knew, and the card falls back to qualitative copy if it knows
-      // nothing. Prices are not enforcement — showing a slightly old allowance
-      // beats showing an empty plan chooser.
-      const stale = _plansCache.get('plans');
-      if (stale) return { ...stale.data, stale: true };
-      return { ok: false, error: error.message || 'network_error' };
-    }
-  });
-
-  // "Didn't get your key? Email it again" (Plans & Billing). The server sends
-  // the key to the address on file and never returns it, answering the same
-  // whether or not a key exists; it allows 5 tries per network per hour. No key
-  // required: the person asking is exactly the one who has no key yet.
-  safeHandle('resend-natively-key', async (_event, email: unknown) => {
-    const address = typeof email === 'string' ? email.trim() : '';
-    if (!address || address.length > 254 || !address.includes('@')) return { ok: false, error: 'invalid_email' };
-    try {
-      const res = await fetch(`${NATIVELY_API_BASE}/keys/resend`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: address }),
-        signal: AbortSignal.timeout(10000),
-      });
-      const body = (await res.json().catch(() => ({}))) as any;
-      if (res.status === 429) return { ok: false, error: 'rate_limited' };
-      if (!res.ok) return { ok: false, error: body?.error || 'request_failed' };
-      return { ok: true, message: typeof body?.message === 'string' ? body.message : undefined };
-    } catch (error: any) {
-      return { ok: false, error: 'network_error' };
-    }
-  });
-
   safeHandle('get-natively-usage', async (_event, opts?: { force?: boolean; which?: 'active' | 'main' | 'pack' }) => {
     // Hoisted out of try so the catch block's stale-cache lookup can reach it.
     let key: string | undefined;
@@ -14231,7 +14003,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       // its verdict from the usage card's read.
       observeKeyUsage(key, res.status);
       // Server notices: the server's notice set changed since the last check.
-      noteNoticesVersion(res);
       // The plan read says this key's Pro is gone (cancelled, refunded, dropped
       // to Standard): ask the licence server now rather than at the next 6-hour
       // check. A reason to ask only; the licence check decides.
@@ -14252,7 +14023,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (res.status === 401 || res.status === 403) {
           _usageCache.delete(key);
           // No longer paid for Auto Answer (services/autoAnswerOffer.ts). Never a blocker.
-          try { appState.forgetAcceptedNativelyKey?.(key); } catch { /* settings degraded */ }
         }
         // A finished pack is refused like any switched-off key, and the server
         // says which (reason 'pack_ended', its pack block, why it ended) so the
@@ -14281,7 +14051,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       } catch { /* never let this change the usage answer */ }
       // The server answered for this key: any plan counts as paid for Auto Answer (Evin 2026-12-13),
       // so keys saved before this update, or whose first check failed, count from here. Never a blocker.
-      try { appState.rememberAcceptedNativelyKey?.(key); } catch { /* settings degraded */ }
       const result = { ok: true, ...data };
       // A held pack that was over is live again: a new pack landed on its key.
       // It is used first, so look now rather than at the slow watch.
@@ -14358,7 +14127,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(2500),
       });
-      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       if (!res.ok || body?.ok !== true) return { ok: false, error: body?.error || `http_${res.status}` };
       return {
@@ -14389,7 +14157,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
-      noteNoticesVersion(res);
       const out = (await res.json().catch(() => ({}))) as any;
       const preview = out?.preview && Number.isFinite(out.preview.amount) && typeof out.preview.currency === 'string'
         ? { plan: String(out.preview.plan), amount: Number(out.preview.amount), currency: out.preview.currency }
@@ -14418,7 +14185,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         signal: AbortSignal.timeout(8000),
       });
       // Server notices: the server's notice set changed since the last check.
-      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       // The server's verdict on this key, for key_entered (/v1/usage authenticates it).
       observeKeyUsage(key, res.status);
@@ -14595,193 +14361,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     return { ok: true };
   });
 
-  // ── Free Trial IPC ───────────────────────────────────────────────────────────
-
-  // Start or resume a free trial. Fetches HWID, calls server, persists token locally.
-  safeHandle('trial:start', async (_event, surface?: unknown) => startTrialFlow(surface));
-  // One body for both ways a trial starts: asked for (Settings, the overlay's
-  // fallback button) and by itself with a meeting (the hook further down).
-  async function startTrialFlow(surface?: unknown) {
-    const startSurface = funnelSurface(surface);
-    // Set when the hardware id did not come from LicenseManager's native module.
-    let hwidFrom: TrialHwidFrom | undefined;
-    const reportStart = (r: Parameters<typeof mapTrialStartResult>[0]) =>
-      funnelTelemetry.track('trial_start_result', { surface: startSurface, result: mapTrialStartResult(r), ...(hwidFrom ? { hwid_from: hwidFrom } : {}) });
-    try {
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const cm = CredentialsManager.getInstance();
-
-      // Get hardware ID for HWID-binding.
-      //
-      // F-601: this MUST be a real per-machine identity. LicenseManager
-      // returns the literal string 'unavailable' when the native module
-      // failed to load (its own JSDoc scopes that value to "display to the
-      // user for support purposes"), and the trial row is keyed
-      // `hwid text NOT NULL UNIQUE` server-side. Sending the sentinel makes
-      // every machine with a broken native module collide on ONE
-      // free_trials row: the server's idempotent re-issue branch hands back
-      // a valid signed trial token for a STRANGER's trial, exposing their
-      // usage counters and billing every request against their quota.
-      // Fail closed instead — a trial that cannot be bound to this machine
-      // must not be started.
-      let hwid = '';
-      try {
-        const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-        hwid = LicenseManager.getInstance().getHardwareId() || '';
-      } catch {
-        /* LicenseManager not available — handled by the guard below */
-      }
-      // The native module did not load for LicenseManager (2026-11-19: 23
-      // installs in 10 days never got a trial, while the rest of the app worked
-      // for them). Every esbuild bundle has its own loader, so this bundle's may
-      // still load it; failing that, the same id read without it
-      // (services/machineIdFallback.ts). Where it came from is reported, so the
-      // funnel shows how often each path is needed.
-      if (!hwid || hwid === 'unavailable') {
-        hwid = '';
-        try {
-          const own = loadNativeModule()?.getHardwareId?.();
-          if (typeof own === 'string' && own && own !== 'unavailable') { hwid = own; hwidFrom = 'native_reload'; }
-        } catch { /* the id read without the module, below */ }
-        if (!hwid) {
-          const { machineHardwareIdFallback, liveMachineIdDeps } = require('./services/machineIdFallback') as typeof import('./services/machineIdFallback');
-          const fb = await machineHardwareIdFallback(liveMachineIdDeps());
-          if (fb) { hwid = fb.hwid; hwidFrom = fb.source; }
-        }
-        if (hwid) console.warn(`[Trial] native hardware id unavailable to LicenseManager; using the same id read via ${hwidFrom}`);
-      }
-      if (!hwid) {
-        console.error('[Trial] Refusing to start a trial without a real hardware id (native module and machine id both unavailable).');
-        hwidFrom = 'none';
-        reportStart({ hwidUnavailable: true });
-        return { ok: false, error: 'hardware_id_unavailable' };
-      }
-
-      // install_id / app_version / platform let the server tie this trial to
-      // the install that started it (natively-api lib/funnel.js). They are sent
-      // only while telemetry is on; the server starts the trial the same either way.
-      const analytics: Record<string, string> = {};
-      if (funnelTelemetry.isEnabled()) {
-        try {
-          const installId = require('./services/InstallPingManager').getOrCreateInstallId();
-          if (installId) analytics.install_id = installId;
-        } catch { /* no install id: the trial still starts */ }
-        analytics.app_version = app.getVersion();
-        analytics.platform = process.platform;
-      }
-
-      const res = await fetch(`${NATIVELY_API_BASE}/v1/trial/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hwid, ...analytics }),
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as any;
-        reportStart({ status: res.status, error: body.error });
-        return { ok: false, error: body.error || 'request_failed', status: res.status };
-      }
-
-      const data = (await res.json()) as any;
-
-      let persisted = true;
-      if (data.ok && data.trial_token && !data.expired) {
-        // The trial is already spent server-side by this point (one row per
-        // hwid), so a store that cannot write must not silently swallow it.
-        // setTrialToken keeps the token in memory regardless and reports
-        // whether it reached disk; the renderer surfaces that as a warning
-        // rather than the trial simply not appearing.
-        persisted = cm.setTrialToken(data.trial_token, data.expires_at, data.started_at).persisted;
-
-        // Auto-configure natively as the model + STT provider during trial
-        const prevSttProvider = cm.getSttProvider();
-        let sttProviderChanged = false;
-        // Defence in depth: the sentinel must never clobber a real key. The UI
-        // does not offer a trial to someone who already has one stored, but the
-        // write is unconditional and the cost of being wrong is a paid key
-        // replaced by '__trial__'.
-        const storedKey = cm.getNativelyApiKey();
-        if (storedKey && storedKey !== TRIAL_SENTINEL_KEY) {
-          // The UI does not offer a trial to someone who already has a key
-          // stored, but this write is unconditional and the cost of being wrong
-          // is a paid key replaced by '__trial__'. The trial itself is still
-          // live and still reported below; it simply does not seize the route.
-          console.warn('[IPC] trial:start: a real Natively key is stored — leaving it in place, not promoting the trial sentinel');
-        } else {
-          cm.setNativelyApiKey(TRIAL_SENTINEL_KEY); // sentinel — activates natively model routing
-          // Transcription is rebuilt LAST, below: that waits for the meeting's
-          // audio start-up, and the model route and the announcement must not.
-          sttProviderChanged = cm.getSttProvider() !== prevSttProvider;
-          const llmHelper = appState.processingHelper?.getLLMHelper?.();
-          if (llmHelper) llmHelper.setNativelyKey(TRIAL_SENTINEL_KEY);
-
-          // setNativelyKey() carries the CREDENTIAL, not the model: LLMHelper kept
-          // routing to whatever it was on (gemini-3.1-flash-lite for a fresh
-          // install) while credentials now said 'natively', and the overlay chip
-          // kept naming that model for the whole trial. Sync both.
-          syncNativelyModelRuntime();
-        }
-
-        // Tell every window the trial is live. Without this the launcher only
-        // learned about a trial by reading the local token ON MOUNT, so a trial
-        // started mid-session left the countdown banner absent and — because the
-        // Modes and Profile Intelligence panels gate on that same state — both
-        // managers kept showing their Pro gate until the app was restarted.
-        BrowserWindow.getAllWindows().forEach((win) => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('trial-started', {
-              expiresAt: data.expires_at ?? '',
-              startedAt: data.started_at ?? '',
-              usage: data.usage,
-              limits: data.limits,
-            });
-          }
-        });
-
-        // Auto Answer on for the trial, unless the user switched it (Evin 2026-12-13).
-        // Never a blocker for the trial start (an older app state, a settings fault).
-    try { appState.maybeTurnOnAutoAnswerForTrial?.('trial_started'); } catch { /* Auto Answer stays as it was */ }
-
-        // Now transcription. The trial already answers and every window knows;
-        // this is still awaited so that a caller who waits for the start (the
-        // automatic one, before it tells the overlay it has settled) gets
-        // working transcription with it.
-        if (sttProviderChanged) await appState.reconfigureSttProvider();
-        // The provider can already be 'natively' with no key (pre-warmed, or a
-        // key cleared): it then stays keyless unless rebuilt for the trial.
-        else {
-          try { await appState.rebuildSttIfCredentialsChanged('Free trial started'); }
-          catch (e: any) { console.warn('[IPC] trial:start: STT rebuild failed:', e?.message ?? e); }
-        }
-      }
-
-      // The server says this device's trial has already run out. Remember it:
-      // the Home card used to record that answer, and with the card gone this
-      // flag is what lets the Natively API card take the trial's place.
-      if (data.ok && data.expired && cm.markTrialClaimed().changed) broadcastCredentialsChanged();
-
-      // Reported here, after the token is stored, so the event carries the
-      // entitlement the start produced rather than the one it began with.
-      reportStart({ body: data });
-      if (data.ok && data.trial_token && !data.expired && !data.already_used) funnelTelemetry.trialStarted();
-
-      const { trial_token, ...safeData } = data;
-      // `persisted:false` means "running now, gone after a restart" — a real
-      // state the UI has to be able to say out loud, and the reason the trial
-      // appeared not to start at all before.
-      return { ok: true, ...safeData, hasToken: Boolean(data.trial_token), persisted };
-    } catch (error: any) {
-      console.error('[IPC] trial:start failed:', error);
-      reportStart({ threw: true });
-      return { ok: false, error: error.message || 'network_error' };
-    }
-  }
-
-  // Poll the server for live trial status (remaining time + usage counters).
-  // Also run by the licence re-check (launch, wake, every 6 hours) while a trial
-  // still looks live, so the server's verdict lands without a window polling.
-  // A declaration so that schedule, set up earlier, can call it.
   async function pollTrialStatus(): Promise<any> {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -14852,80 +14431,9 @@ export function initializeIpcHandlers(appState: AppState): void {
   }
   safeHandle('trial:status', async () => pollTrialStatus());
 
-  // The one-time "everyone may try again" reset (src/lib/trialCampaign.mjs). The
-  // server archived every device's trial row; this forgets the local record of it
-  // (claimed flag, expired token) and brings the trial promo card back. Runs from
-  // the first startup read, once per campaign, and never touches a live trial.
-  // Single-flight: the launcher asks for the local trial from three places at once.
-  let trialCampaignInFlight: Promise<void> | null = null;
-  // Set only when the marker could not be written (a degraded settings store): without
-  // it every Settings open would re-run the reset and undo a "never" the user just chose.
-  let trialCampaignSettledInProcess = false;
-  const applyTrialCampaignReset = (): Promise<void> => {
-    if (trialCampaignSettledInProcess) return Promise.resolve();
-    if (trialCampaignInFlight) return trialCampaignInFlight;
-    const run = (async () => {
-      try {
-        const { CredentialsManager } = require('./services/CredentialsManager');
-        const cm = CredentialsManager.getInstance();
-        const sm = SettingsManager.getInstance();
-        if (sm.get('trialCampaignReset') === TRIAL_CAMPAIGN) return;
-
-        // Only someone with no licence, no real Natively key and no AI key of their own
-        // (the same three tests settleExpiredTrial applies). Everyone else is left exactly
-        // as they are, and the normal expiry flow below still settles their old trial.
-        const nativelyKey = cm.getNativelyApiKey();
-        const eligible = !isLicensed()
-          && !(!!nativelyKey && nativelyKey !== TRIAL_SENTINEL_KEY)
-          && !hasOwnAiKey(cm.getAllCredentials(), { codexReady: codexRouteReady() });
-
-        // An expired trial owes its once-only profile wipe, which clearing the token below
-        // would skip: settle it first (a no-op for a live trial). For an eligible user this
-        // never clears the token (that needs a licence or a key), so the trial sentinel is
-        // still reverted afterwards by runTrialCampaignReset's sentinelActive step.
-        if (eligible && cm.getTrialToken()) settleExpiredTrial('trial campaign reset');
-
-        const ms = (iso?: string): number => (iso ? new Date(iso).getTime() : NaN);
-        let reopened: unknown = null;
-        const result = await runTrialCampaignReset({
-          now: Date.now(),
-          getMarker: () => sm.get('trialCampaignReset'),
-          setMarker: (v: string) => { if (!sm.set('trialCampaignReset', v)) trialCampaignSettledInProcess = true; },
-          trial: {
-            hasToken: !!cm.getTrialToken(),
-            expiresAtMs: ms(cm.getTrialExpiresAt()),
-            startedAtMs: ms(cm.getTrialStartedAt()),
-          },
-          eligible,
-          sentinelActive: cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY,
-          endExpiredRuntime: () => endExpiredTrialRuntime('Trial campaign reset'),
-          resetClaim: () => cm.resetTrialClaim(),
-          reopenPromo: () => {
-            reopened = CardLedger.getInstance().reopen(TRIAL_PROMO_ID);
-            return reopened !== null;
-          },
-        });
-        if (result.status !== 'ineligible') console.log(`[IPC] Trial campaign ${TRIAL_CAMPAIGN}: ${result.status}`);
-        if (result.status === 'reset') {
-          broadcastCredentialsChanged();
-          if (reopened) broadcastCardsChanged(reopened);
-        }
-      } catch (e: any) {
-        console.warn('[IPC] Trial campaign reset failed (will retry next launch):', e?.message || e);
-      }
-    })();
-    // Cleared from the promise, not from inside the function: a run that finishes
-    // without awaiting (marker already set) would otherwise clear the slot BEFORE
-    // it is assigned here, and every later call would get that stale promise.
-    trialCampaignInFlight = run;
-    void run.finally(() => { if (trialCampaignInFlight === run) trialCampaignInFlight = null; });
-    return run;
-  };
-
   // Return local trial state from credentials (no network call — safe for startup check).
   safeHandle('trial:get-local', async () => {
     try {
-      await applyTrialCampaignReset();
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const token = cm.getTrialToken();
@@ -14969,101 +14477,6 @@ export function initializeIpcHandlers(appState: AppState): void {
   // (src/lib/trial/autoTrial.mjs has the rule and why). AppState calls this
   // from startMeetingTransition, the one place every meeting start goes
   // through. It returns at once: a meeting never waits on the network.
-  let autoTrialInFlight = false;
-  // After a refusal that is not about this device (autoTrialFollowUp), the hook
-  // does not ask again for a while. In memory only: a new launch may ask.
-  let autoTrialQuietUntil = 0;
-  const autoStartTrialForMeeting = async (): Promise<void> => {
-    if (autoTrialInFlight) return;
-    autoTrialInFlight = true;
-    const tell = (data: { state: 'pending' | 'settled' } | { state: 'failed'; reason: 'unreachable' | 'rate_limited' }) => {
-      BrowserWindow.getAllWindows().forEach((win) => {
-        if (!win.isDestroyed()) win.webContents.send('trial-auto-start', data);
-      });
-    };
-    let told = false;
-    try {
-      // The one-time "everyone may try again" reset decides `trialClaimed`.
-      await applyTrialCampaignReset();
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const cm = CredentialsManager.getInstance();
-      const snap = funnelSnapshot();
-      // The overlay's model picker is for the session only and is never
-      // stored, so the snapshot's stored default can say "nothing" for someone
-      // working on a local model right now. That is their own AI.
-      const sessionLocalModel = !!appState.processingHelper?.getLLMHelper?.()?.isUsingOllama?.();
-      const eligible = shouldAutoStartTrial({
-        meetingAi: sessionLocalModel ? 'own' : snap.meetingAi,
-        hasRealNativelyKey: snap.hasApiKey,
-        licensed: snap.hasPro,
-        trialClaimed: cm.getTrialClaimed(),
-        hasTrialToken: !!cm.getTrialToken(),
-        // An unread keychain looks like "nothing set up, never had a trial".
-        credentialsReadable: !cm.isCredentialStoreDegraded(),
-      });
-      if (!eligible) return;
-      if (Date.now() < autoTrialQuietUntil) return;
-
-      // 'pending' lets the overlay hold back "Transcription Not Configured",
-      // which is true for the second it takes the trial to arrive.
-      tell({ state: 'pending' });
-      told = true;
-      // A meeting that has already ended must not spend the device's one trial.
-      const meetingLive = () => appState.getIsMeetingActive?.() !== false;
-      let meetingEnded = false;
-      const outcome = await runAutoTrial(async () => {
-        if (!meetingLive()) { meetingEnded = true; return { ok: false, error: 'meeting_ended' }; }
-        return startTrialFlow('meeting_start');
-      });
-      const next = autoTrialFollowUp(outcome);
-      if (next.markClaimed && cm.markTrialClaimed().changed) broadcastCredentialsChanged();
-      if (next.quietMs > 0) autoTrialQuietUntil = Date.now() + next.quietMs;
-      if (next.notify && !meetingEnded && meetingLive()) {
-        tell({ state: 'failed', reason: next.notify });
-        told = false;
-      }
-    } catch (e: any) {
-      console.warn('[IPC] automatic trial start failed:', e?.message);
-    } finally {
-      // Every 'pending' is closed, whatever happened, so the overlay never
-      // waits on a start that is no longer running.
-      if (told) tell({ state: 'settled' });
-      autoTrialInFlight = false;
-    }
-  };
-  appState.autoStartTrialForMeeting = () => { void autoStartTrialForMeeting(); };
-  appState.autoTrialSettled = () => !autoTrialInFlight;
-
-  // Record the user's post-trial choice in analytics and clean up local state.
-  safeHandle('trial:convert', async (_, choice: string) => {
-    try {
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const cm = CredentialsManager.getInstance();
-      const token = cm.getTrialToken();
-      // Every plan-tile click, not only the first: the server keeps one
-      // `converted_to` per trial, which hides a second look at the plans.
-      const action = trialCardActionForChoice(choice);
-      if (action && action !== 'byok') {
-        const expiresAt = cm.getTrialExpiresAt();
-        const live = !!token && !!expiresAt && !trialTimeIsUp();
-        funnelTelemetry.track('trial_card', { mode: live ? 'active' : 'expired', action });
-      }
-      if (!token) return { ok: true }; // no token to report
-
-      await fetch(`${NATIVELY_API_BASE}/v1/trial/convert`, {
-        method: 'POST',
-        headers: { ...nativelyIdentityHeaders(), 'Content-Type': 'application/json', 'x-trial-token': token },
-        body: JSON.stringify({ choice }),
-        signal: AbortSignal.timeout(5_000),
-      }).catch(() => {}); // fire-and-forget — don't block local cleanup on network failure
-
-      return { ok: true };
-    } catch {
-      return { ok: true };
-    }
-  });
-
-  // End trial via BYOK path: wipe Pro-ingested data, clear trial token + natively key.
   safeHandle('review:get-prompt-state', async () => {
     try {
       const { ReviewService, getReviewApiKey, getReviewHardwareId } = require('./services/ReviewService');
@@ -15265,88 +14678,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   // End trial via BYOK path: wipe Pro-ingested data, clear trial token + natively key.
-  safeHandle('trial:end-byok', async (_event, opts?: { force?: boolean }) => {
-    try {
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const cm = CredentialsManager.getInstance();
-
-      // Wipe FIRST. A wipe that fails leaves the trial exactly as it was (token,
-      // key, licence), says so, and announces nothing, so the card can show the
-      // error with Try again instead of "All set" (toaster policy §5 row 5).
-      // After repeated failures (a full disk, a locked database) the card offers
-      // "End trial anyway" (force): the trial ends and the card says honestly
-      // that some data was left behind, so nobody is walled in for good.
-      const byokExpiresAt = cm.getTrialExpiresAt();
-      const byokMode = !!cm.getTrialToken() && !!byokExpiresAt && !trialTimeIsUp() ? 'active' : 'expired';
-      const wiped = wipeTrialProfileData();
-      if (!wiped.success) {
-        console.warn('[IPC] trial:end-byok: wipe incomplete:', wiped.failed.join(', '), opts?.force ? '(ending anyway)' : '');
-        if (!opts?.force) {
-          funnelTelemetry.track('trial_card', { mode: byokMode, action: 'wipe_failed' });
-          return { success: false, error: 'wipe_failed' };
-        }
-      }
-      funnelTelemetry.track('trial_card', { mode: byokMode, action: wiped.success ? 'byok' : 'end_anyway' });
-      funnelTelemetry.byokExited();
-      // No once-marker needed: the token is cleared below, so the expiry
-      // settle never sees this trial again.
-
-      // From here on every step is best-effort: the decision has been carried
-      // out, and a later step failing must not read as "the wipe failed".
-      const step = async (name: string, fn: () => unknown) => {
-        try { await fn(); } catch (e: any) { console.warn(`[IPC] trial:end-byok: ${name} failed:`, e?.message || e); }
-      };
-
-      const token = cm.getTrialToken();
-      if (token) {
-        fetch(`${NATIVELY_API_BASE}/v1/trial/convert`, {
-          method: 'POST',
-          headers: { ...nativelyIdentityHeaders(), 'Content-Type': 'application/json', 'x-trial-token': token },
-          body: JSON.stringify({ choice: 'byok' }),
-          signal: AbortSignal.timeout(4_000),
-        }).catch(() => {});
-      }
-
-      await step('clear trial token', () => cm.clearTrialToken());
-      await step('clear Natively key', () => cm.setNativelyApiKey(''));
-      await step('LLM runtime', () => {
-        const llmHelper = appState.processingHelper?.getLLMHelper?.();
-        if (llmHelper) llmHelper.setNativelyKey(null);
-        syncNativelyModelRuntime();
-      });
-      await step('speech provider', () => appState.reconfigureSttProvider());
-      await step('licence', async () => {
-        try {
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          await LicenseManager.getInstance().deactivate();
-        } catch {
-          /* LicenseManager not available in this build */
-        }
-      });
-      await step('active mode', () => clearActiveModeOnLicenseLoss());
-      BrowserWindow.getAllWindows().forEach((win) => {
-        if (!win.isDestroyed()) {
-          win.webContents.send('license-status-changed', { isPremium: false });
-          win.webContents.send('trial-ended', { choice: 'byok' });
-        }
-      });
-      // Own keys chosen: the Auto Answer offer card asks for sharing (Evin 2026-12-13, services/autoAnswerOffer.ts).
-      try { appState.noteAutoAnswerOffer?.('own_keys_chosen'); } catch { /* no offer card */ }
-
-      return { success: true, wipeIncomplete: !wiped.success };
-    } catch (error: any) {
-      console.error('[IPC] trial:end-byok error:', error);
-      return { success: false, error: error.message };
-    }
-  });
-
   // ── Funnel events from the renderer ──────────────────────────────────────
   // Events only the renderer can see: a card on screen, a locked feature opened.
   // The event name is checked against this list and its properties against the
   // catalogue, so the renderer cannot send anything the catalogue does not hold.
-  const RENDERER_FUNNEL_EVENTS = new Set(['trial_card', 'trial_notice', 'upgrade_prompt', 'paywall_hit', 'plans_viewed', 'plans_visit', 'onboarding_stage', 'feature_used', 'answer_failed', 'notepad_used', 'purchase_reason', 'found_us']);
+  const RENDERER_FUNNEL_EVENTS = new Set(['onboarding_stage', 'feature_used', 'answer_failed', 'notepad_used', 'found_us']);
   // The last checkout link this install opened, for the purchase survey card.
-  safeHandle('funnel:last-checkout', async () => funnelTelemetry.lastCheckout());
   // Whether a funnel event would be sent now (Usage statistics on, a packaged
   // build): the "where did you find us?" card asks only then.
   safeHandle('funnel:enabled', async () => funnelTelemetry.isEnabled());
@@ -15354,11 +14691,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (typeof eventType !== 'string' || !RENDERER_FUNNEL_EVENTS.has(eventType)) return { ok: false, error: 'unknown_event' };
     const checked = checkFunnelProps(eventType, props);
     if (!checked.ok) return { ok: false, error: checked.error };
-    // The card's decisions (a plan, own keys) are reported by the handlers that
-    // carry them out; the renderer may only say the card appeared or was closed.
-    if (eventType === 'trial_card' && checked.props.action !== 'shown' && checked.props.action !== 'dismissed') {
-      return { ok: false, error: 'bad_prop:action' };
-    }
     // The notepad: counted into the running meeting, reported once per action a day.
     if (eventType === 'notepad_used') {
       const { action, recipe, phase } = checked.props as { action: string; recipe?: string; phase?: 'idle' | 'live' | 'ended' };
@@ -15434,54 +14766,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (e: any) {
       return { ok: false, error: e?.message || 'import_failed' };
     }
-  });
-
-  // ── Server notices (2026-12-20) ──────────────────────────────────────────────
-  // Messages the server signs (services/notices/NoticeService.ts). The renderer
-  // gets only RendererNotice (payload + data: URL pictures), never envelopes.
-  NoticeService.getInstance().setOnChange(() => {
-    const launcher = appState.getWindowHelper().getLauncherWindow();
-    if (launcher && !launcher.isDestroyed()) launcher.webContents.send('notices:changed');
-  });
-
-  safeHandle('notices:get-current', async () => {
-    try { return NoticeService.getInstance().current(); } catch { return null; }
-  });
-
-  // The renderer reports only that the launcher is on screen; it cannot pick another trigger.
-  safeHandle('notices:check-if-due', async () => {
-    try { await NoticeService.getInstance().checkIfDue('launcher_shown'); } catch { /* never throws */ }
-    return { ok: true };
-  });
-
-  const NOTICE_CARD_OUTCOME: Readonly<Record<string, 'shown' | 'acted' | 'later'>> = {
-    shown: 'shown', clicked: 'acted', closed: 'later',
-  };
-  safeHandle('notices:record', async (_, campaignId: unknown, event: unknown, meta?: unknown) => {
-    if (typeof campaignId !== 'string' || typeof event !== 'string') return { ok: false, error: 'invalid' };
-    if (!['shown', 'clicked', 'closed', 'render_failed'].includes(event)) return { ok: false, error: 'unknown_event' };
-    const rawButton = meta && typeof meta === 'object' ? (meta as { buttonId?: unknown }).buttonId : undefined;
-    const rawVersion = meta && typeof meta === 'object' ? (meta as { version?: unknown }).version : undefined;
-    const noticeMeta: { buttonId?: string; version?: string } = {};
-    if (typeof rawButton === 'string') noticeMeta.buttonId = rawButton;
-    // the version the renderer drew: counted against it, not one that arrived meanwhile
-    if (typeof rawVersion === 'string' && rawVersion.length <= 64) noticeMeta.version = rawVersion;
-    const notices = NoticeService.getInstance();
-    const test = notices.isTestShowing(campaignId, noticeMeta);
-    const accepted = notices.record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
-    // A campaign this device does not hold: no ledger entry, no card event.
-    if (!accepted) return { ok: false, error: 'not_held' };
-    // A test (shown on the tester's install only, for review) does not keep
-    // promo cards away for 24 h: no ledger entry. Its notice events still go.
-    if (event === 'shown' && !test) {
-      // The 24 h separation from promo cards (cardPolicy) reads this.
-      try { broadcastCardsChanged(CardLedger.getInstance().record('server_notice', 'shown')); } catch (e: any) {
-        console.warn('[Notices] card ledger not updated:', e?.message);
-      }
-    }
-    const outcome = NOTICE_CARD_OUTCOME[event];
-    if (outcome) funnelTelemetry.track('card', { id: 'server_notice', outcome });
-    return { ok: true };
   });
 
   // Custom Provider Handlers
@@ -16853,7 +16137,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     const clean = bio.replace(/\r\n?/g, '\n').trim().slice(0, 600);
     // Pro (Profile Intelligence › Cue Cards), like the Cue Card answers beside it.
     // Clearing is always allowed: a lapsed user can still delete their own text.
-    if (clean && !isProOrTrialActive()) return proRefusal();
     return SettingsManager.getInstance().set('userBio', clean) ? { success: true, bio: clean } : { success: false, error: 'settings_store_degraded' };
   });
   // The notes window's "Attach image": a picture kept with the running meeting
@@ -18227,21 +17510,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     const mgr = appState.getIntelligenceManager();
     if (!mgr) return { success: false, error: 'intelligence manager unavailable' };
-    // Regenerating AS a different mode (the "Regenerate notes as Sales" suggestion
-    // from Auto-detect meeting type, or any explicit template) is the same Pro gate
-    // as switching to that mode: modes:set-active refuses a non-general template
-    // without Pro or a live trial, and notes must not be a side door to it. A plain
-    // regenerate (no override) keeps the meeting's own mode and is never gated.
-    // The meeting page's template picker goes through here too (notesTemplateGate.ts).
-    const { regenerateGate } = require('./services/meeting/notesTemplateGate') as typeof import('./services/meeting/notesTemplateGate');
-    const refused = regenerateGate({ modeId, templateType, noteTemplateId }, {
-      templateOfMode: (id) => {
-        const { ModesManager } = require('./services/ModesManager');
-        return ModesManager.getInstance().getModes().find((m: { id: string }) => m.id === id)?.templateType;
-      },
-      isProOrTrialActive,
-    });
-    if (refused) return { success: false, error: refused };
     const ok = await mgr.regenerateMeetingSummary(id, { templateType, modeId, noteTemplateId, tone });
     return { success: ok };
   });
@@ -18395,16 +17663,9 @@ export function initializeIpcHandlers(appState: AppState): void {
   // of heynatively.com/geo from here because the renderer's content security
   // policy does not allow that host. Same on macOS and Windows.
   safeHandle('ip-country', async (): Promise<string | null> => lookupIpCountry());
-  // The same, asked afresh, as a checkout opens: is this buyer somewhere the
-  // checkout does not accept (src/lib/checkoutRegion.mjs)?
-  safeHandle('checkout-geo', async () => {
-    const devUrl = devGeoUrl();
-    return fetchCheckoutGeo(devUrl ? { url: devUrl } : {});
-  });
-
   // Answers whether the page actually opened, so a card can say so when it
   // did not (toaster policy §6 row 9). Existing callers ignore the answer.
-  safeHandle('open-external', async (event, url: string, opts?: { surface?: unknown }): Promise<{ ok: boolean }> => {
+  safeHandle('open-external', async (_, url: string): Promise<{ ok: boolean }> => {
     try {
       if (typeof url !== 'string') {
         console.warn('[IPC] Blocked invalid open-external request', { reason: 'non-string' });
@@ -18421,30 +17682,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         parsed.protocol === 'x-apple.systempreferences:' && process.platform === 'darwin';
 
       if (allowedWebUrl || allowedSystemSettingsUrl) {
-        // A checkout link leaves with the install id, the surface and the
-        // product on it, so a purchase can be tied back to where it started,
-        // and goes by way of heynatively.com/checkout, which credits the
-        // affiliate who referred this person (src/lib/funnel/checkoutLinks.mjs).
-        // Every other link is untouched.
-        const tagged = allowedWebUrl
-          ? funnelTelemetry.tagOutgoingUrl(url, funnelSurface(opts?.surface))
-          : { url, checkout: false, product: null as string | null, surface: 'other' };
-        let opened = true;
-        try {
-          await shell.openExternal(tagged.url);
-        } catch (e) {
-          opened = false;
-          throw e;
-        } finally {
-          if (tagged.checkout) {
-            funnelTelemetry.track('checkout_opened', {
-              ...(tagged.product ? { product: tagged.product } : {}),
-              surface: tagged.surface,
-              opened,
-            });
-          }
-        }
-        tellLauncherCheckoutOpened(url, () => appState.getWindowHelper().getLauncherWindow());
+        await shell.openExternal(url);
         return { ok: true };
       }
       console.warn('[IPC] Blocked open-external request', {
@@ -18555,7 +17793,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         pressResult = await _tracked(async () => {
       // The press answers the interviewer speech heard so far: Auto Answer must
       // not answer it again (it hands it back if the press gives no answer).
-      try { autoAnswerPress = appState.onManualWhatToAnswer?.() ?? 0; } catch { /* never block the answer */ }
+
       try {
         let screenContext: any;
         let screenContextStatus: 'not_available' | 'available' | 'failed' = 'not_available';
@@ -18925,7 +18163,6 @@ export function initializeIpcHandlers(appState: AppState): void {
           });
           pressDone(pressKind);
         } catch { /* analytics never touches the answer */ }
-        try { if (pressKind) appState.onManualWhatToAnswerEnded?.(autoAnswerPress, pressKind); } catch { /* never touches the answer */ }
       }
       return pressResult;
     },
@@ -19825,8 +19062,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (id === null) return { success: mgr.setLiveNoteTemplate(null) };
     const { noteTemplateById } = require('./services/meeting/noteTemplates') as typeof import('./services/meeting/noteTemplates');
     if (!noteTemplateById(id)) return { success: false, error: 'unknown_template' };
-    const { noteTemplateGate } = require('./services/meeting/notesTemplateGate') as typeof import('./services/meeting/notesTemplateGate');
-    if (noteTemplateGate(id as string, isProOrTrialActive)) return proRefusal();
     return { success: mgr.setLiveNoteTemplate(id as string) };
   });
   safeHandle('live-notes:get-template', async () => appState.getIntelligenceManager()?.getLiveNoteTemplate() ?? null);
@@ -22281,7 +21516,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       else asUser(() => ModesManager.getInstance().setActiveMode(id));
       // Speech Auto Answer holds for the next ask was heard under the old mode:
       // it must not prefix the new mode's first question (F-CTX-03, 2026-11-13).
-      try { appState.onAutoAnswerModeChanged?.(); } catch { /* non-fatal */ }
       // Supersede in-flight LIVE answers too (the abort loop above only covers
       // manual chat streams): a WTA generation planned under the old mode must
       // not finalize into a UI now showing the new one.
@@ -22315,12 +21549,10 @@ export function initializeIpcHandlers(appState: AppState): void {
             modeId: activeMode.id,
             modeTemplateType: activeMode.templateType,
           });
-          appState.applyAutoAnswerThresholds?.(activeMode.templateType);
         } else if (appStateIntMgr && !id) {
           appStateIntMgr.clearDynamicActionContext();
           // Mode cleared: back to the registry's no-mode Auto Answer bar
           // instead of keeping the previous mode's thresholds (review#10).
-          appState.applyAutoAnswerThresholds?.(null);
         }
       } catch {
         /* non-fatal */

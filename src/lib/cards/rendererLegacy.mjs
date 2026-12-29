@@ -9,14 +9,7 @@
 // per-ad show times and permanent dismissals, and the trial claim. The old
 // stores kept no show COUNTS, so a known showing counts as one.
 
-const STAGE_CARDS = ['browser_extension', 'trial_promo', 'support', 'review_prompt'];
-const AD_CARDS = {
-  natively_api: ['natively_api_new', 'natively_api_existing'],
-  profile: ['profile_ad'],
-  jd: ['jd_ad'],
-  max_ultra_upgrade: ['max_ultra'],
-};
-
+const STAGE_CARDS = ['browser_extension', 'review_prompt'];
 const isTime = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 function readJson(storage, key) {
@@ -25,14 +18,6 @@ function readJson(storage, key) {
     return raw == null ? undefined : JSON.parse(raw);
   } catch {
     return undefined;
-  }
-}
-
-function readString(storage, key) {
-  try {
-    return storage.getItem(key);
-  } catch {
-    return null;
   }
 }
 
@@ -56,20 +41,6 @@ export function collectRendererLegacy(storage) {
     }
   }
 
-  for (const [ad, cards] of Object.entries(AD_CARDS)) {
-    const at = Number(readString(storage, `last_shown_time_${ad}`));
-    if (!isTime(at)) continue;
-    times.push(at);
-    for (const id of cards) stageShows[id] = { count: 1, lastShownAt: at };
-  }
-
-  const dismissed = readJson(storage, 'natively_dismissed_campaigns');
-  if (Array.isArray(dismissed)) {
-    const ids = dismissed.filter((d) => typeof d === 'string');
-    if (ids.length) legacy.dismissedAds = ids;
-  }
-
-  if (readString(storage, 'natively_trial_claimed') === 'true') legacy.trialClaimed = true;
   if (times.length) legacy.firstSeenAt = Math.min(...times);
   if (Object.keys(stageShows).length) legacy.stageShows = stageShows;
   return legacy;

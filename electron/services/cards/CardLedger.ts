@@ -16,8 +16,8 @@ import { app } from 'electron';
 import {
   emptyLedger,
   applyOutcome,
-  reopenCard,
   migrateLegacy,
+  CARDS,
 } from '../../../src/lib/cards/cardPolicy.mjs';
 import type { Ledger, LegacyCardHistory } from '../../../src/lib/cards/cardPolicy.mjs';
 
@@ -31,6 +31,16 @@ function isLedgerShape(v: unknown): v is Ledger {
     && typeof l.firstLaunchAt === 'number'
     && typeof l.launchCount === 'number'
     && !!l.cards && typeof l.cards === 'object';
+}
+
+function normalizeLedger(parsed: Ledger): Ledger {
+  return {
+    version: parsed.version,
+    firstLaunchAt: parsed.firstLaunchAt,
+    launchCount: parsed.launchCount,
+    imported: parsed.imported ?? {},
+    cards: Object.fromEntries(Object.entries(parsed.cards).filter(([id]) => Object.hasOwn(CARDS, id))),
+  };
 }
 
 export class CardLedger {
@@ -69,7 +79,7 @@ export class CardLedger {
     try {
       const parsed = JSON.parse(raw);
       if (!isLedgerShape(parsed)) throw new Error('unexpected shape');
-      return { ...parsed, imported: parsed.imported ?? {}, lastPromoShownAt: parsed.lastPromoShownAt ?? null, lastServerNoticeShownAt: parsed.lastServerNoticeShownAt ?? null };
+      return normalizeLedger(parsed);
     } catch (e: any) {
       console.warn(`[CardLedger] Unreadable ${FILE_NAME} (${e?.message}); keeping it as .bak and starting fresh`);
       try { fs.renameSync(this.filePath, this.filePath + '.bak'); } catch { /* best effort */ }
@@ -99,13 +109,8 @@ export class CardLedger {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
       if (!isLedgerShape(parsed)) return;
-      this.ledger = {
-        ...parsed,
-        imported: parsed.imported ?? {},
-        lastPromoShownAt: parsed.lastPromoShownAt ?? null,
-        lastServerNoticeShownAt: parsed.lastServerNoticeShownAt ?? null,
-        launchCount: parsed.launchCount + this.pendingLaunches,
-      };
+      this.ledger = normalizeLedger(parsed);
+      this.ledger.launchCount += this.pendingLaunches;
       this.pendingLaunches = 0;
       this.readOnly = false;
       this.save();
@@ -134,19 +139,6 @@ export class CardLedger {
     this.tryRecover();
     if (this.readOnly) throw new Error('ledger_unreadable');
     this.ledger = applyOutcome(this.ledger, id, outcome, this.now(), meta);
-    this.save();
-    return this.ledger;
-  }
-
-  /**
-   * Bring a retired card back (a deliberate campaign, not a user action). Returns
-   * the new ledger, or null while the file cannot be read: nothing is written then,
-   * so the caller can retry rather than believe it happened.
-   */
-  public reopen(id: string): Ledger | null {
-    this.tryRecover();
-    if (this.readOnly) return null;
-    this.ledger = reopenCard(this.ledger, id);
     this.save();
     return this.ledger;
   }

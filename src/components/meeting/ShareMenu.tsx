@@ -19,7 +19,6 @@ import { ConnectorMark } from '../settings/ConnectorMark';
 import type { ConnectionsStatus, CrmMatchPreview, CrmService, MeetingOutputsApi } from '../../types/meetingOutputs';
 import { crmSendable, notionResultView, slackDraftStatus } from './outputsView';
 import { copyText } from '../../lib/copyText';
-import { PREMIUM_IN_BUILD } from '../../premium';
 
 const api = (): MeetingOutputsApi | undefined => window.electronAPI?.meetingOutputs;
 const MENU_CLOSE_MS = 150;
@@ -185,9 +184,7 @@ export const ShareMenu: React.FC<{
     // whose send would be refused. Absent `pro` (an older main) reads as allowed.
     // An unofficial build (no premium/) cannot unlock them by upgrading: it says so.
     const proOnly = (run: () => void) => (conn?.pro === false
-        ? () => showMessage(PREMIUM_IN_BUILD
-            ? t('Sending notes to Slack, Notion and your CRM is part of Natively Pro. Upgrade in Settings, Plans & Billing.')
-            : t("Sending notes to Slack, Notion and your CRM isn't available in this unofficial build. Download the official build at heynatively.com."))
+        ? () => showMessage(t('This connection is unavailable.'))
         : run);
     const send: Item[] = [
         { key: 'slack', label: 'Slack', icon: <ConnectorMark id="slack" size={14} />, brand: true, run: proOnly(() => setDialog('slack')) },

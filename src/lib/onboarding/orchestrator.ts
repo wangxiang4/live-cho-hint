@@ -34,7 +34,6 @@ import { CARDS, msUntilCardAllowed } from '../cards/cardPolicy.mjs';
 import type { CardId, Ledger } from '../cards/cardPolicy.mjs';
 import { launchCapAllows, loadLaunchSession, saveLaunchSession } from './launchSession.mjs';
 import type { LaunchSession } from './launchSession.mjs';
-import type { LastCheckout } from '../../types/lastCheckout';
 
 /** This window's sessionStorage, or null where there is none (tests) or it refuses. */
 function sessionStore(): Storage | null {
@@ -52,27 +51,12 @@ export const CARD_SPACING_MS = 60_000;
 
 export type ToasterId =
   | 'permissions'
-  | 'plans'
   | 'browser_extension'
   | 'profile_intelligence'
   | 'modes_manager'
-  | 'trial_promo'
-  | 'quiet_window'
-  | 'support'
   | 'review_prompt'
-  | 'natively_api_new'
-  | 'natively_api_existing'
-  | 'profile_ad'
-  | 'jd_ad'
-  | 'max_ultra'
   | 'demo_video'
-  | 'purchase_reason'
-  | 'found_us'
-  | 'auto_answer_paid'
-  | 'auto_answer_free'
-  | 'server_notice'
-  | 'xmas_sale'
-  | 'newyear_sale';
+  | 'found_us';
 
 export interface OrchestratorState {
   version: string;
@@ -121,41 +105,9 @@ export interface UserState {
   seenProfileOnboarding: boolean;
   seenModesOnboarding: boolean;
   activeModeSet: boolean;
-  donationShouldShow: boolean;
   isV2_8_OrNewer: boolean;
   /** Has an AI route of its own (src/lib/trialPolicy.mjs hasOwnAiKey). */
   hasOwnAiKey: boolean;
-  /** Licence plan: 'free' without one; 'other' for lifetime/legacy plans. */
-  planTier: 'free' | 'pro' | 'max' | 'ultra' | 'unlimited' | 'other';
-  hasJD: boolean;
-  /** Highest Natively quota use this cycle, 0–100 (0 without a Natively key). */
-  nativelyQuotaPct: number;
-  /** When the current Natively quota cycle ends (ms): Max/Ultra "acted" retires until then. */
-  nativelyQuotaResetsAt: number | null;
-  /** How the Natively key in use is paid for; 'none' once refused, null when not known (cardInputs.mjs). */
-  apiBilling: 'monthly' | 'yearly' | 'pack' | 'none' | null;
-  /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
-  lastCheckout: LastCheckout | null;
-  /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
-  autoAnswerOffer: 'paid' | 'free' | null;
-  /** The server notice waiting to show (notice client, src/lib/notices/); null when none. */
-  serverNotice: { campaignId: string } | null;
-  /**
-   * The premium ad components are in this build (src/premium/index.tsx). An
-   * ad stage without its component would hold the single card slot while
-   * rendering nothing, so ads only schedule when this is true.
-   */
-  adsAvailable: boolean;
-  /**
-   * premium/ is in this build (src/premium/index.tsx PREMIUM_IN_BUILD). False in
-   * an unofficial build from the public repository alone, where no plan can
-   * unlock Pro, so the plans card is not offered there.
-   */
-  premiumInBuild: boolean;
-  /** The holiday sale's checkout codes are in this build (src/premium/index.tsx): without them its card could not keep its price. */
-  holidaySaleAvailable: boolean;
-  /** A free trial was ever claimed on this device (one per device). */
-  trialClaimed: boolean;
   /** The main-process card ledger (cards:get); null until it has loaded. */
   cardLedger: Ledger | null;
   /** The Trial ended card is on screen: nothing else may open. */
@@ -214,7 +166,7 @@ export interface StageConfig {
   /**
    * If true, this stage never renders a UI component — when dispatched, it is
    * immediately auto-completed (treated as `markSkipped`). Used for purely
-   * gating stages (quiet_window) and "marker" stages where the actual UI is
+   * gating stages and "marker" stages where the actual UI is
    * triggered by separate user actions (profile_intelligence, modes_manager).
    */
   isGateOnly?: boolean;
@@ -284,21 +236,8 @@ export const DEFAULT_USER_STATE: UserState = {
   seenProfileOnboarding: false,
   seenModesOnboarding: false,
   activeModeSet: false,
-  donationShouldShow: false,
   isV2_8_OrNewer: true,
   hasOwnAiKey: false,
-  planTier: 'free',
-  hasJD: false,
-  nativelyQuotaPct: 0,
-  nativelyQuotaResetsAt: null,
-  apiBilling: null,
-  lastCheckout: null,
-  autoAnswerOffer: null,
-  serverNotice: null,
-  adsAvailable: false,
-  premiumInBuild: true,
-  holidaySaleAvailable: false,
-  trialClaimed: false,
   cardLedger: null,
   trialEndedOpen: false,
   welcomeThisLaunch: false,
@@ -870,30 +809,8 @@ export class OnboardingOrchestrator {
     if (explicitSkip && !cfg?.card) this.state.skipped.add(id);
     this.state.activeToasterId = null;
 
-    // Insert quiet_window after trial_promo (the 5th stage) to gate marketing.
-    // Capture the current turnCount as the baseline so the predicate
-    // resolves on the next 3 user turns.
-    if (id === 'trial_promo') {
-      this.state.completed['_turnCountAtQuietStart'] = this.state.turnCount;
-      this.insertAfterCurrent('quiet_window');
-    }
     this.persist();
     this.notify();
-  }
-
-  /** Inserts a stage ID at the position of the current active toaster + 1. */
-  private insertAfterCurrent(id: ToasterId): void {
-    // Remove any prior quiet_window instance (idempotency)
-    this.state.queue = this.state.queue.filter(q => q !== id);
-    // Insert after the most recently dismissed toaster, i.e. at the head
-    // of the remaining queue (since the dismissed one is the activeToasterId
-    // and is not in the queue — only pending stages are).
-    const insertAt = this.state.queue.findIndex(q => !this.state.completed[q] && !this.state.skipped.has(q));
-    if (insertAt === -1) {
-      this.state.queue.push(id);
-    } else {
-      this.state.queue.splice(insertAt, 0, id);
-    }
   }
 
   // ─── User state injection ─────────────────────────────────────

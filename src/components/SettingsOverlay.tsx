@@ -1,14 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, useCallback } from 'react';
 import { LANG_NATIVE_NAMES, useLanguage, useT } from '../i18n';
-import { AutoAnswerAccessDialog, AutoAnswerModelCard, AutoAnswerStopSharingDialog } from '../premium';
-import { CalendarSettings } from './settings/CalendarSettings';
+import { MeetingSettings } from './settings/MeetingSettings';
 import { ConnectionsSettings } from './settings/ConnectionsSettings';
 import packageJson from '../../package.json';
 import {
     X, Mic, Speaker, Monitor, Keyboard, User, LifeBuoy, LogOut, Upload,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
     Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
-    ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, TreePine, FlaskConical, Terminal, Download, Settings, Activity, ExternalLink, Trash2,
+    ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Ghost, Sun, Moon, RefreshCw, Info, Globe, TreePine, FlaskConical, Terminal, Download, Settings, Activity, ExternalLink, Trash2,
     Sparkles, Pencil, Briefcase, Building2, Search, MapPin, CheckCircle, HelpCircle, Zap, SlidersHorizontal, PointerOff,
     Star, AlertCircle, Gift, Smartphone, Cpu, Shield, Code2, Boxes, Languages, Volume2, KeyRound, Loader2, CornerDownRight, PanelBottomClose, PanelBottomDashed, Maximize2, TriangleAlert, MicOff,
     Plug, AppWindow, HardDriveDownload, Share2
@@ -61,8 +60,6 @@ import { LiquidGlassBadge } from '../ui-components/LiquidGlassBadge';
 import { LiquidGlassButton } from '../ui-components/LiquidGlassButton';
 import icon from './icon.png';
 import { WELCOME_BUTTON_TOKENS } from './onboarding/welcomeButtonTokens';
-import { isPlansTab, plansViewTransition } from '../lib/funnel/plansViewed.mjs';
-import { plansVisit } from '../lib/funnel/plansVisit.mjs';
 
 // Process Disguise tiles: Liquid Glass fed this card's own tokens. `.lg-action`
 // otherwise reads the legacy action blue, and `.lg-clear`'s defaults are the
@@ -463,12 +460,10 @@ const ProviderSelect: React.FC<ProviderSelectProps> = ({ value, options, onChang
    direction rather than guessing. Keep in sync with the <nav> below. */
 const SETTINGS_NAV_ORDER = [
     'general',
-    'plans',
     'ai-providers',
     'retrieval',
     'audio',
     'overlay',
-    'calendar',
     'keybinds',
     'phone-mirror',
     'connections',
@@ -555,7 +550,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const resolvedTheme = useResolvedTheme();
     const isLight = resolvedTheme === 'light';
     const { t, lang, setLang } = useLanguage();
-    const [activeTab, setActiveTab] = useState(initialTab);
+    const [activeTab, setActiveTab] = useState(initialTab === 'calendar' ? 'general' : initialTab);
     // In-window confirms only: see ConfirmDialog.tsx for why never confirm().
     const { confirm: askConfirm, dialog: confirmDialog } = useConfirmDialog();
 
@@ -564,19 +559,12 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     /* ---------------------------------------------------------------- */
     const reduceMotion = useReducedMotion() ?? false;
 
-    /* 'plans' / 'natively-api' / 'natively-pro' all render the SAME
-       <PlansSettings/>. Keying the panel on activeTab would remount it (and
-       drop its internal state) when moving between them, so they collapse to
-       one key — no remount, no transition, which is correct: the content
-       didn't change. */
     /* Same collapse for the two legacy Retrieval ids: they render the SAME
        <RetrievalSettings/>, differing only in which sub-tab opens, so they must
        not read as a section change. Keying on activeTab would play a full panel
        transition for a deep link that only moves the inner pill — and would put
        'embedding'/'reranker' outside SETTINGS_NAV_ORDER, losing the direction. */
-    const panelKey = (activeTab === 'natively-api' || activeTab === 'natively-pro')
-        ? 'plans'
-        : isRetrievalTab(activeTab)
+    const panelKey = isRetrievalTab(activeTab)
             ? 'retrieval'
             : isIntelligenceTab(activeTab)
                 ? 'intelligence'
@@ -664,7 +652,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                this on a same-tab open would never clear and would swallow the
                user's first real tab click. */
             if (initialTab !== activeTab) suppressPanelAnimRef.current = true;
-            setActiveTab(initialTab);
+            setActiveTab(initialTab === 'calendar' ? 'general' : ['plans', 'natively-api', 'natively-pro'].includes(initialTab) ? 'ai-providers' : initialTab);
             setRetrievalRequest({
                 tab: initialTab === 'reranker' ? 'reranker'
                     : initialTab === 'embedding' ? 'embedding'
@@ -680,53 +668,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
            sub-tab) that the deep link is trying to reach. Without it the second
            click of a deep link did nothing at all. */
     }, [isOpen, initialTab, initialTabSeq]);
-
-    /* Funnel: Plans & Billing came into view (plans_viewed), once each time.
-       Set by the sidebar's Plans & Billing item, so the view says whether the
-       person went there themselves or was sent there by a card or banner. */
-    const plansFromSidebarRef = useRef(false);
-    const plansInViewRef = useRef(false);
-    const plansWasOpenRef = useRef(false);
-    useEffect(() => {
-        /* On the render Settings opens, activeTab can still hold the previous
-           session's tab: the initialTab sync above switches it one render
-           later. Judge that render by the tab Settings is opening on, so a
-           stale Plans tab is not counted as a view. */
-        const opening = isOpen && !plansWasOpenRef.current;
-        plansWasOpenRef.current = isOpen;
-        const tab = opening && initialTab ? initialTab : activeTab;
-        const view = plansViewTransition(plansInViewRef.current, { open: isOpen, tab, fromSidebar: plansFromSidebarRef.current });
-        const wasInView = plansInViewRef.current;
-        plansInViewRef.current = isOpen && isPlansTab(tab);
-        plansFromSidebarRef.current = false;
-        if (view) {
-            window.electronAPI?.funnelTrack?.('plans_viewed', view)?.catch?.(() => {});
-            // plans_visit: what this visit does on the page, sent when it leaves.
-            plansVisit.start(view.from, { visible: document.visibilityState !== 'hidden' && document.hasFocus() });
-        } else if (wasInView && !plansInViewRef.current) {
-            plansVisit.end();
-        }
-    }, [isOpen, activeTab, initialTab]);
-
-    /* plans_visit: time counts only while the window is visible and in front,
-       and a visit still open when the window goes away (quit, reload) is sent
-       then. Focus as well as visibility: the launcher can run with background
-       throttling off, and then a hidden window still reports "visible". */
-    useEffect(() => {
-        const onVisibility = () => plansVisit.visibility(document.visibilityState !== 'hidden' && document.hasFocus());
-        const onGone = () => { plansVisit.end(); };
-        document.addEventListener('visibilitychange', onVisibility);
-        window.addEventListener('focus', onVisibility);
-        window.addEventListener('blur', onVisibility);
-        window.addEventListener('pagehide', onGone);
-        return () => {
-            document.removeEventListener('visibilitychange', onVisibility);
-            window.removeEventListener('focus', onVisibility);
-            window.removeEventListener('blur', onVisibility);
-            window.removeEventListener('pagehide', onGone);
-            plansVisit.end();
-        };
-    }, []);
 
     const { shortcuts, updateShortcut, resetShortcuts, conflicts, globalShortcutsEnabled, setGlobalShortcutsEnabled } = useShortcuts();
     // Small badge shown next to a shortcut row when globalShortcut.register()
@@ -832,45 +773,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const [autoAnswerEnabled, setAutoAnswerEnabled] = useState(false);
     const [autoAnswerWaitInput, setAutoAnswerWaitInput] = useState('500');
     const [autoAnswerWaitError, setAutoAnswerWaitError] = useState('');
-    // Auto Answer is Pro, or free with transcript sharing (autoAnswerAccess.ts).
-    const [autoAnswerAccess, setAutoAnswerAccess] = useState<{ basis: 'pro' | 'sharing' | 'none'; uploads: boolean } | null>(null);
-    // False in builds without the premium submodule: the Auto Answer rows are hidden.
-    const [autoAnswerAvailable, setAutoAnswerAvailable] = useState(true);
-    /** Bumped by the first turn-on: Intelligence scrolls to its Auto Answer section once, then resets it. */
-    const [autoAnswerFocus, setAutoAnswerFocus] = useState(0);
-    const [autoAnswerDialog, setAutoAnswerDialog] = useState<null | 'free' | 'pro' | 'intro'>(null);
-    /** The first turn-on shows the conditions, then opens Intelligence › Auto Answer (Evin 2026-11-15).
-     *  A per-install flag in this renderer's storage: losing it only shows the card again. */
-    const AUTO_ANSWER_INTRO_KEY = 'natively.autoAnswer.introSeen.v1';
-    const autoAnswerIntroSeen = () => { try { return localStorage.getItem(AUTO_ANSWER_INTRO_KEY) === '1'; } catch { return false; } };
-    const markAutoAnswerIntroSeen = () => { try { localStorage.setItem(AUTO_ANSWER_INTRO_KEY, '1'); } catch { /* shows again next time */ } };
-    const openAutoAnswerSection = () => { setActiveTab('intelligence'); setAutoAnswerFocus((n) => n + 1); };
-    const [autoAnswerDialogBusy, setAutoAnswerDialogBusy] = useState(false);
-    const refreshAutoAnswerAccess = useCallback(() => {
-        window.electronAPI?.getAutoAnswerAccess?.().then((a) => { if (a) { setAutoAnswerAvailable(a.available !== false); setAutoAnswerAccess({ basis: a.basis, uploads: a.uploads }); setAutoAnswerEnabled(a.enabled); } }).catch(() => { });
-    }, []);
-    /** The sharing switch: off → ask (consent dialog); on → the stop card (AutoAnswerStopSharingDialog),
-     *  "Keep sharing" by default, for Pro and free alike (Evin 2026-11-15). */
-    const [stopSharingOpen, setStopSharingOpen] = useState(false);
-    const [stopSharingBusy, setStopSharingBusy] = useState(false);
-    const toggleAutoAnswerSharing = () => {
-        if (!autoAnswerAccess) return;
-        if (!autoAnswerAccess.uploads) { setAutoAnswerDialog('pro'); return; }
-        setStopSharingOpen(true);
-    };
-    const stopAutoAnswerSharing = async () => {
-        setStopSharingBusy(true);
-        try {
-            const r = await window.electronAPI?.setAutoAnswerTrainingConsent?.(false);
-            if (r && !r.success) console.error('[Settings] Sharing not stopped:', r.error);
-        } catch (err) {
-            console.error('[Settings] Exception stopping sharing:', err);
-        } finally {
-            setStopSharingBusy(false);
-            setStopSharingOpen(false);
-            refreshAutoAnswerAccess();
-        }
-    };
     const [meetingRetention, setMeetingRetention] = useState<'forever' | '7d' | '30d' | 'never'>('forever');
     const [codeVerification, setCodeVerification] = useState(false);
     const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
@@ -900,7 +802,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             window.electronAPI?.getAmbientChatEnabled?.().then(setAmbientChatEnabled).catch(() => { });
             window.electronAPI?.getAutoAnswerEnabled?.().then(setAutoAnswerEnabled).catch(() => { });
             window.electronAPI?.getAutoAnswerWaitMs?.().then((ms) => setAutoAnswerWaitInput(String(ms))).catch(() => { });
-            refreshAutoAnswerAccess();
             window.electronAPI?.getCodeVerification?.().then((v) => setCodeVerification(v === true)).catch(() => { });
             window.electronAPI?.getMeetingRetention?.().then(setMeetingRetention).catch(() => { });
         }
@@ -2443,59 +2344,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             {confirmDialog}
             {/* The first-run guide's Settings steps (7, and 14), while Settings is open. */}
             {isOpen && <SettingsGuide />}
-            <AutoAnswerStopSharingDialog
-                open={stopSharingOpen}
-                busy={stopSharingBusy}
-                freeBySharing={autoAnswerAccess?.basis === 'sharing'}
-                onOpenChange={(o: boolean) => { if (!o) setStopSharingOpen(false); }}
-                onStop={stopAutoAnswerSharing}
-                onUpgrade={() => { setStopSharingOpen(false); setActiveTab('plans'); }}
-            />
-            <AutoAnswerAccessDialog
-                open={autoAnswerDialog !== null}
-                proOptIn={autoAnswerDialog === 'pro'}
-                busy={autoAnswerDialogBusy}
-                onOpenChange={(o: boolean) => { if (!o) setAutoAnswerDialog(null); }}
-                onUpgrade={() => { setAutoAnswerDialog(null); setActiveTab('plans'); }}
-                intro={autoAnswerDialog === 'intro'}
-                sharingOn={autoAnswerAccess?.uploads === true}
-                onTurnOn={async () => {
-                    setAutoAnswerDialogBusy(true);
-                    let on = false;
-                    let lostAccess = false;
-                    try {
-                        const r = await window.electronAPI?.setAutoAnswerEnabled?.(true);
-                        on = r?.success === true;
-                        // Access changed since Settings opened (trial ended, licence lapsed): the
-                        // share-or-upgrade card, as the switch does.
-                        lostAccess = r?.error === 'auto_answer_access_required';
-                        if (!on) console.error('[Settings] Auto Answer not turned on:', r?.error ?? 'unavailable');
-                    } catch (err) {
-                        console.error('[Settings] Exception turning Auto Answer on:', err);
-                    } finally {
-                        setAutoAnswerDialogBusy(false);
-                        setAutoAnswerDialog(lostAccess ? 'free' : null);
-                        refreshAutoAnswerAccess();
-                    }
-                    if (on) { setAutoAnswerEnabled(true); markAutoAnswerIntroSeen(); openAutoAnswerSection(); }
-                }}
-                onShare={async () => {
-                    setAutoAnswerDialogBusy(true);
-                    try {
-                        const c = await window.electronAPI?.setAutoAnswerTrainingConsent?.(true);
-                        if (c?.success && autoAnswerDialog === 'free') {
-                            const r = await window.electronAPI?.setAutoAnswerEnabled?.(true);
-                            if (r && !r.success) console.error('[Settings] Auto Answer not turned on:', r.error);
-                            // The sharing card carried the conditions: first time on, show its section.
-                            else if (!autoAnswerIntroSeen()) { markAutoAnswerIntroSeen(); openAutoAnswerSection(); }
-                        }
-                    } finally {
-                        setAutoAnswerDialogBusy(false);
-                        setAutoAnswerDialog(null);
-                        refreshAutoAnswerAccess();
-                    }
-                }}
-            />
             {/* Settings pours out of, and back into, the bottom of the window
                 like every other popup (GenieModal). */}
             <GenieModal
@@ -2588,13 +2436,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                     >
                                         {activeTab === 'overlay' && navActivePill}
                                         <AppWindow size={16} /> {t('Overlay')}
-                                    </button>
-                                    <button
-                                        onClick={() => setActiveTab('calendar')}
-                                        className={navItemClass(activeTab === 'calendar')}
-                                    >
-                                        {activeTab === 'calendar' && navActivePill}
-                                        <Calendar size={16} /> {t('Calendar')}
                                     </button>
                                     <button
                                         onClick={() => setActiveTab('keybinds')}
@@ -2858,8 +2699,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     </div>
                                                 )}
 
-                                                {/* Auto Answer (premium/electron/autoAnswer; absent from builds without premium) */}
-                                                {autoAnswerAvailable && (
                                                 <div className="flex items-center justify-between px-4 py-3">
                                                     <div className="flex items-center gap-4">
                                                         <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
@@ -2875,34 +2714,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 <LiquidGlassBadge variant="sky">{t('Beta')}</LiquidGlassBadge>
                                                             </div>
                                                             <p className="text-xs text-text-secondary mt-0.5">{t('Answers appear as soon as the interviewer finishes a question')}</p>
-                                                            {/* No Pro-or-share line here: the access card says it when the switch is pressed (Evin 2026-11-15). */}
-                                                            {/* The model and sharing rows live in Intelligence, with no link here (Evin 2026-11-15);
-                                                                the first turn-on opens that section once. */}
-                                                            {/* Stopping sharing lives only in Intelligence › Auto Answer (its switch,
-                                                                which opens the stop-sharing card); no shortcut here (Evin 2026-11-15). */}
                                                         </div>
                                                     </div>
                                                     <SettingsToggle
-                                                        checked={autoAnswerEnabled && autoAnswerAccess?.basis !== 'none'}
+                                                        checked={autoAnswerEnabled}
                                                         label={t('Auto Answer')}
                                                         onChange={async () => {
                                                             const previous = autoAnswerEnabled;
                                                             const newState = !previous;
-                                                            // Free and not sharing: ask first (share or upgrade), never flip.
-                                                            if (newState && autoAnswerAccess?.basis === 'none') { setAutoAnswerDialog('free'); return; }
-                                                            // First turn-on: the conditions card, which turns it on itself.
-                                                            setAutoAnswerEnabled(newState); // Optimistic update
+                                                            setAutoAnswerEnabled(newState);
                                                             try {
                                                                 const result = await window.electronAPI?.setAutoAnswerEnabled?.(newState);
-                                                                if (result && !result.success && result.error === 'auto_answer_access_required') {
-                                                                    // Access changed since Settings opened (trial ended, licence lapsed).
+                                                                if (!result?.success) {
                                                                     setAutoAnswerEnabled(previous);
-                                                                    refreshAutoAnswerAccess();
-                                                                    setAutoAnswerDialog('free');
-                                                                } else if (result && !result.success) {
-                                                                    // Rollback on explicit failure (settings store degraded)
-                                                                    setAutoAnswerEnabled(previous);
-                                                                    console.error('[Settings] Failed to set Auto Answer:', result.error);
+                                                                    console.error('[Settings] Failed to set Auto Answer:', result?.error);
                                                                 }
                                                             } catch (err) {
                                                                 setAutoAnswerEnabled(previous);
@@ -2912,7 +2737,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         className={autoAnswerEnabled ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                     />
                                                 </div>
-                                                )}
 
                                                 <div className="flex items-center justify-between px-4 py-3">
                                                     <div>
@@ -2950,6 +2774,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         <span className="text-xs text-text-secondary">毫秒</span>
                                                     </div>
                                                 </div>
+
+                                                <MeetingSettings />
 
                                                 {/* Ambient AI Chat */}
                                                 <div className="flex items-center justify-between px-4 py-3">
@@ -4836,7 +4662,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                 />
                             )}
 
-                            {activeTab === 'calendar' && <CalendarSettings />}
 
                             {activeTab === 'connections' && <ConnectionsSettings />}
 
@@ -4862,35 +4687,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                             )}
 
                             {isIntelligenceTab(activeTab) && (
-                                <IntelligenceSettings
-                                    autoAnswerFocus={autoAnswerFocus}
-                                    onAutoAnswerFocused={() => setAutoAnswerFocus(0)}
-                                    autoAnswer={autoAnswerAvailable && autoAnswerAccess && autoAnswerAccess.basis !== 'none' ? (
-                                        <>
-                                            <AutoAnswerModelCard icon={<HardDriveDownload size={20} />} />
-                                            {/* Transcript sharing (autoAnswerAccess.ts): opt-in with Pro,
-                                                what keeps Auto Answer free for a free user. */}
-                                            <SettingsRow
-                                                icon={<Share2 size={20} />}
-                                                title={t('Share transcripts to improve Auto Answer')}
-                                                description={autoAnswerAccess.basis === 'sharing'
-                                                    ? t('Auto Answer is free while this is on. Turning it off stops Auto Answer unless you have Pro.')
-                                                    : t('Optional with Pro. Only meetings where Auto Answer runs.')}
-                                                control={
-                                                    <SettingsSwitch
-                                                        checked={autoAnswerAccess.uploads}
-                                                        label={t('Share transcripts to improve Auto Answer')}
-                                                        onChange={toggleAutoAnswerSharing}
-                                                    />
-                                                }
-                                            />
-                                        </>
-                                    ) : null}
-                                />
+                                <IntelligenceSettings />
                             )}
 
                             {activeTab === 'help' && (
-                                <HelpSettings onNavigate={setActiveTab} onOpenModes={onOpenModes} onOpenProfile={onOpenProfile} onShowGuide={() => { dispatchGuide({ type: 'restart' }); onClose(); }} />
+                                <HelpSettings onNavigate={setActiveTab} onShowGuide={() => { dispatchGuide({ type: 'restart' }); onClose(); }} />
                             )}
 
                             {activeTab === 'about' && (

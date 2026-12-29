@@ -474,8 +474,6 @@ import RollingTranscript from './ui/RollingTranscript';
 import SwapText from './ui/SwapText';
 import ScreenshotTray from './overlay/ScreenshotTray';
 import ChromeFold from './overlay/ChromeFold';
-import { useOverlayTrial } from './overlay/useOverlayTrial';
-import { TrialChip, TrialNoticeBanner } from './overlay/TrialNotice';
 import { AutoStopNoticeBanner, useMeetingAutoStopNotice } from './overlay/AutoStopNotice';
 import { useAmbientChatMeeting } from './overlay/AmbientChatNotice';
 import { LastTimeRecapBanner, useLastTimeRecap } from './overlay/LastTimeRecapNotice';
@@ -511,7 +509,6 @@ import {
 } from './overlay/audioWarningSlots.mjs';
 import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.mjs';
 import { MarkdownImage } from './MarkdownImage';
-import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
 import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
 import { clickThroughRefusedCopy } from './overlay/clickThroughRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
@@ -1507,7 +1504,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // complete; the same handler as the chip and the shortcut (handlersRef, below).
   const overlayGuide = useOverlayGuide({ whatToAnswer: () => handlersRef.current.handleWhatToSay() });
   // The free trial that starts by itself with a meeting: what to say about it.
-  const trial = useOverlayTrial();
   // The automatic stop's "stops in 1 minute" notice, and typing reported to main.
   const autoStop = useMeetingAutoStopNotice();
   // Ambient AI Chat: this meeting captures no audio (overlay/AmbientChatNotice.tsx).
@@ -1560,15 +1556,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // its key", which sends a pack holder to the wrong place. Cleared when a new
   // meeting starts: the clock re-sends it on that meeting's first tick if the
   // pack is still empty. 'hours_used' | 'window_closed' | 'ended'.
-  const [packEndedReason, setPackEndedReason] = useState<string | null>(null);
-  // Auto Answer was on but is paused: it is Pro, or free with transcript
-  // sharing (premium/electron/autoAnswer/autoAnswerAccess.ts). Main sends
-  // this once at meeting start; the close holds for the meeting.
-  const [autoAnswerAccessNotice, setAutoAnswerAccessNotice] = useState(false);
-  // Without Pro a Pro mode was switched off, or the trial's end deleted the
-  // résumé (main: services/proStandDownNotice.ts). Sent when it happens and at
-  // every meeting start until closed; main forgets it once Pro is back.
-  const [proStandDown, setProStandDown] = useState<{ modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean } | null>(null);
   // One of the user's own AI keys was refused for good (main: LLMHelper.onOwnKeyRefused,
   // once per key). Held until closed; a later refusal replaces it.
   const [ownKeyRefused, setOwnKeyRefused] = useState<{ provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' } | null>(null);
@@ -5992,20 +5979,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
 
   useEffect(() => {
-    // Main sends this only with the server's reason ('hours_used' |
-    // 'window_closed'); a reasonless one is not a pack and is ignored.
-    const offEnded = window.electronAPI?.onPackEnded?.(({ reason }) => { if (reason) setPackEndedReason(reason); });
-    const offAutoAnswerAccess = window.electronAPI?.onAutoAnswerAccessRequired?.(() => setAutoAnswerAccessNotice(true));
-    const offReset = window.electronAPI?.onSessionReset?.(() => { setPackEndedReason(null); setAutoAnswerAccessNotice(false); });
-    // Hours added mid-meeting (a top-up adds them to the same key) bring Pro
-    // back; the notice goes with it rather than staying until the next meeting.
-    const offLicence = window.electronAPI?.onLicenseStatusChanged?.(({ isPremium }) => { if (isPremium) { setPackEndedReason(null); setAutoAnswerAccessNotice(false); setProStandDown(null); } });
-    // The clock saw the hours come back (also when a lifetime licence kept Pro
-    // on, so no licence change arrives).
-    const offRenewed = window.electronAPI?.onPackRenewed?.(() => setPackEndedReason(null));
-    const offStandDown = window.electronAPI?.onProStandDownNotice?.((notice) => setProStandDown(notice));
     const offKeyRefused = window.electronAPI?.onOwnKeyRefused?.((info) => setOwnKeyRefused(info));
-    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); offStandDown?.(); offKeyRefused?.(); };
+    return () => { offKeyRefused?.(); };
   }, []);
 
   useEffect(() => {
@@ -12606,14 +12581,6 @@ Provide only the answer, nothing else.`;
   // than saying the same thing twice.
   // Not for advice (a Bluetooth mic in call mode): that does not explain a stop.
   const audioFailureBannerActive = systemAudioWarning?.kind === 'audio-capture-failure' && audioWarningSeverity(systemAudioWarning) >= 2;
-  // With no keys the transcription provider is 'none', so "Transcription Not
-  // Configured" is true in three moments where saying it would be wrong: the
-  // second it takes the automatic trial to arrive; after the trial has run out
-  // (the expiry reverts the provider to 'none'); and when the trial could not
-  // start. In the last two the trial banner already says what happened and
-  // what to do, and "open Settings → Audio" beside it is the wrong advice.
-  // An "ended" the user closed still explains it (useOverlayTrial `closed`).
-  const trialExplainsNoStt = trial.pending || trial.banner === 'ended' || trial.banner === 'failed';
   const sttFailed = sttUserStatus === 'failed' || sttInterviewerStatus === 'failed';
   const sttReconnecting = sttUserStatus === 'reconnecting' || sttInterviewerStatus === 'reconnecting';
   const shouldShowSttSummaryPill =
@@ -12654,24 +12621,8 @@ Provide only the answer, nothing else.`;
   // close holds for this meeting (sttBannerDismissed, keyed below), and a
   // banner that says something new (reconnecting → stopped, another pack
   // reason, another stand-in) shows again.
-  const sttStatusBanner: { tone: 'warning' | 'error'; kind: 'stopped' | 'reconnecting' | 'backup' | 'pack' | 'behind'; title: string; message: string; key: string; settingsTab?: string; action?: string } | null =
-    packEndedReason
-      ? {
-          // Before every transcription case: when the pack is the cause, the
-          // provider advice below is wrong. Says what the pack covered, not
-          // that Pro stopped: a lifetime or Pro licence the user also owns
-          // keeps Pro on (packClockWiring re-checks it after this is sent).
-          tone: 'error',
-          kind: 'pack',
-          title: packEndedReason === 'hours_used' ? t('Your pack hours are used up') : t('Your pack has ended'),
-          message: sttFailed
-            ? t('Natively transcription has stopped. Add hours or choose a plan in Plans & Billing.')
-            : t('What the pack included has stopped. Add hours or choose a plan in Plans & Billing.'),
-          settingsTab: 'plans',
-          action: t('Add hours'),
-          key: `pack:${packEndedReason}`,
-        }
-      : sttNotConfigured
+  const sttStatusBanner: { tone: 'warning' | 'error'; kind: 'stopped' | 'reconnecting' | 'backup' | 'behind'; title: string; message: string; key: string; settingsTab?: string; action?: string } | null =
+    sttNotConfigured
       ? null
       : sttFailed && !audioFailureBannerActive
         ? {
@@ -12728,19 +12679,15 @@ Provide only the answer, nothing else.`;
   // The audio banner that stands in for "Transcription Stopped" takes its rank,
   // so the cap never holds both back.
   const audioBannerSlotId = audioBannerId(audioWarningSeverity(systemAudioWarning), audioFailureBannerActive && sttFailed);
-  const proStandDownBanner = proStandDownCopy(proStandDown, t);
   const ownKeyRefusedBanner = ownKeyRefusedCopy(ownKeyRefused, t);
   const clickThroughRefusedText = clickThroughRefusedCopy(window.electronAPI?.platform, t);
   const bannerSlots = pickOverlayBanners({
     [audioBannerSlotId]: !!systemAudioWarning,
     'stt-error': sttStatusBannerOpen && sttStatusBanner?.tone === 'error',
-    'stt-not-configured': sttNotConfigured && !trialExplainsNoStt,
+    'stt-not-configured': sttNotConfigured,
     'stt-warning': sttStatusBannerOpen && sttStatusBanner?.tone === 'warning',
     'ambient-mic': showAmbientMicNotice,
     guide: overlayGuide.wants,
-    trial: !!trial.banner,
-    'auto-answer-access': autoAnswerAccessNotice,
-    'pro-stand-down': proStandDownBanner !== null,
     'own-key-refused': ownKeyRefusedBanner !== null,
     'mirror-notice': mirrorNotice !== null,
     'auto-stop': autoStop.stopsAt !== null,
@@ -12947,10 +12894,9 @@ Provide only the answer, nothing else.`;
 
               {/* Chrome that comes and goes folds open and shut (ChromeFold)
                   instead of jumping the card and the window. */}
-              <ChromeFold show={hasStatusPill || !!trial.chip} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} testId="fold-status-pills">
+              <ChromeFold show={hasStatusPill} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} testId="fold-status-pills">
               <div className="relative no-drag flex flex-wrap items-center justify-center gap-1.5 px-4 pt-3 pb-1">
                 {/* The free trial's countdown, for as long as one is running. */}
-                {trial.chip && <TrialChip minutesLeft={trial.chip.minutesLeft} tone={trial.chip.tone} />}
                 {/* Muted in the meeting app: Natively hears silence on the mic until you unmute there. */}
                 {meetingMute.muted && (
                   <div
@@ -13232,13 +13178,6 @@ Provide only the answer, nothing else.`;
               {overlayGuide.wants && overlayGuide.node}
               </ChromeFold>
 
-              {/* The free trial that starts by itself with a meeting: it began,
-                  it is nearly over, it ran out, or it could not start
-                  (overlay/TrialNotice.tsx). Never blocks the overlay. */}
-              <ChromeFold show={!!trial.banner && bannerSlots.has('trial')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-trial-notice">
-              {trial.banner && <TrialNoticeBanner trial={trial} />}
-              </ChromeFold>
-
               {/* Nothing said for a while: Natively stops in a minute unless
                   something is said or the user keeps going
                   (overlay/AutoStopNotice.tsx; main: MeetingEndDetector). */}
@@ -13273,8 +13212,8 @@ Provide only the answer, nothing else.`;
               </ChromeFold>
 
               {/* PR #173: STT Not Configured Warning Banner */}
-              <ChromeFold show={sttNotConfigured && !trialExplainsNoStt && bannerSlots.has('stt-not-configured')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-stt-not-configured">
-              {sttNotConfigured && !trialExplainsNoStt && (
+              <ChromeFold show={sttNotConfigured && bannerSlots.has('stt-not-configured')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-stt-not-configured">
+              {sttNotConfigured && (
                 /*
                   The shared banner, as an error: with no provider nothing is
                   transcribed at all. It was a hand-rolled orange box (orange
@@ -13297,51 +13236,6 @@ Provide only the answer, nothing else.`;
                       onClick={() => window.electronAPI?.openSettingsTab?.('audio')}
                     >
                       {t('Open Settings')}
-                    </OverlayBannerButton>
-                  }
-                />
-              )}
-              </ChromeFold>
-
-              {/* Auto Answer was on but is paused: it is now Pro, or free when
-                  the user shares the transcripts of meetings where it runs
-                  (autoAnswerAccess.ts). Opens Settings › General, where the
-                  consent sheet explains exactly what is shared. */}
-              <ChromeFold show={autoAnswerAccessNotice && bannerSlots.has('auto-answer-access')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-auto-answer-access">
-              {autoAnswerAccessNotice && (
-                <OverlayBanner
-                  className="mx-4"
-                  tone="warning"
-                  icon={<Sparkles strokeWidth={2.2} />}
-                  title={t('Auto Answer is paused')}
-                  message={t('Auto Answer is now part of Natively Pro. Keep it free by sharing meeting transcripts to improve it, or get Pro.')}
-                  onDismiss={() => setAutoAnswerAccessNotice(false)}
-                  dismissLabel={t('Dismiss')}
-                  actions={
-                    <OverlayBannerButton variant="primary" onClick={() => { setAutoAnswerAccessNotice(false); window.electronAPI?.openSettingsTab?.('general'); }}>
-                      {t('Choose')}
-                    </OverlayBannerButton>
-                  }
-                />
-              )}
-              </ChromeFold>
-
-              {/* Without Pro a Pro mode was switched off, or the trial's end
-                  deleted the résumé (overlay/proStandDownCopy.mjs). Closing or
-                  acting on it tells main, which stops sending it. */}
-              <ChromeFold show={proStandDownBanner !== null && bannerSlots.has('pro-stand-down')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-pro-stand-down">
-              {proStandDownBanner && (
-                <OverlayBanner
-                  className="mx-4"
-                  tone="warning"
-                  icon={<Lock strokeWidth={2.2} />}
-                  title={proStandDownBanner.title}
-                  message={proStandDownBanner.message}
-                  onDismiss={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); }}
-                  dismissLabel={t('Dismiss')}
-                  actions={
-                    <OverlayBannerButton variant="primary" onClick={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); window.electronAPI?.openSettingsTab?.(proStandDownBanner.tab); }}>
-                      {proStandDownBanner.action}
                     </OverlayBannerButton>
                   }
                 />
@@ -13403,7 +13297,7 @@ Provide only the answer, nothing else.`;
                 <OverlayBanner
                   className="mx-4"
                   tone={sttStatusBanner.tone}
-                  icon={sttStatusBanner.kind === 'pack' || sttStatusBanner.kind === 'behind'
+                  icon={sttStatusBanner.kind === 'behind'
                     ? <Clock strokeWidth={2.2} />
                     : sttStatusBanner.kind === 'stopped'
                     ? <MicOff strokeWidth={2.2} />

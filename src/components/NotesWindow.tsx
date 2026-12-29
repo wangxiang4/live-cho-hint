@@ -658,8 +658,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         if (!api?.liveNotesSetTemplate) return;
         void api.liveNotesSetTemplate(id).then((res) => {
             if (res?.success) { if (id) npTrack('template_set'); setLiveTemplateId(id); setTemplateNotice(null); return; }
-            const name = noteTemplateById(id)?.name;
-            setTemplateNotice(res?.error === 'pro_required' && name ? `${name} notes need Natively Pro.` : 'Couldn’t set the template.');
+            setTemplateNotice('Couldn’t set the template.');
         }).catch(() => {});
     }, [npTrack]);
     const openGallery = useCallback((initialId: string | null) => {

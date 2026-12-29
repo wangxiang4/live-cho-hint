@@ -12,17 +12,9 @@ import { EXIT_MS, launcherLanding } from "./components/startup/splashTimeline"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
-import { NativelyQuotaBanner } from "./components/NativelyQuotaBanner"
-import { useTrialExpiry }       from "./components/trial/useTrialExpiry"
-import { TrialMeterToaster }    from "./components/trial/TrialMeterToaster"
-import type { TrialUsage, TrialLimits } from './types/nativelyUsage';
-import { FreeTrialModal }       from "./components/trial/FreeTrialModal"
-import { CheckoutHelpPrompt }   from "./components/CheckoutHelpPrompt"
-import { KeyArrivalPrompt }     from "./components/KeyArrivalPrompt"
-import { usageForEndedCard }    from "./lib/trial/endedTrialUsage.mjs"
 import { OrchestratorProvider, OrchestratedToasterHost, setUserState as setOrchestratorUserState, emitOrchestratorEvent } from "./components/onboarding/OrchestratedToasterHost"
+import { useGuide } from './components/guide/useGuide';
 import { LauncherGuide } from "./components/guide/LauncherGuide"
-import { dispatchGuide, useGuide } from "./components/guide/useGuide"
 // NOTE: explicit `.ts` extension is load-bearing. Vite's default resolver
 // tries `.mjs` before `.ts` (see DEFAULT_EXTENSIONS in vite/dist/node/constants.js),
 // and this directory also has an `orchestrator.mjs` companion (kept for
@@ -41,21 +33,12 @@ import { ProviderChangeNotice, type EmbeddingDegradedNotice } from "./components
 import { clampOverlayOpacity, OVERLAY_OPACITY_DEFAULT, getDefaultOverlayOpacity } from "./lib/overlayAppearance"
 import { getMeetingInterfaceTheme, resolveMeetingInterfaceTheme, type MeetingInterfaceTheme } from './lib/meetingInterfaceTheme'
 import { requiredPermissionsGranted, startupPermissionsAttention } from './lib/permissionsCardPolicy.mjs'
-import { collectRendererLegacy } from './lib/cards/rendererLegacy.mjs'
-import { resetRendererTrialClaim } from './lib/trialCampaign.mjs'
-import { cardInputsFromSources } from './lib/cards/cardInputs.mjs'
 import { forcedCardFromQuery } from './lib/onboarding/devOverrides.ts'
 import { isMac } from "./utils/platformUtils"
 import { trackAppOpen } from "./lib/toasterGating"
-import { HOLIDAY_SALE_AVAILABLE, PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import type { RendererNotice } from "./types/electron"
-import { noticeIdentity } from "./lib/notices/noticeView.mjs"
-import ModesSettings from "./components/settings/ModesSettings"
-import { GenieModal } from "./components/ui/GenieModal"
 import { GENIE_CLOSE_MS } from "./components/onboarding/useGenieCard"
-import { ProfileIntelligenceSettings } from "./components/ProfileIntelligenceSettings"
 import { useResolvedTheme } from "./hooks/useResolvedTheme"
 import { useDiagramRenderHost } from "./lib/diagram/diagramRuntime"
 import { WelcomeFlow } from "./components/onboarding/WelcomeFlow"
@@ -89,18 +72,10 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
 }
 
 type LauncherIsolation = 'onboarding' | 'global-surfaces' | 'permissions-toaster' | 'no-modals' | null
-type ManagerPanel = 'modes' | 'profile' | null
 
-type ManagerPanelDirection = 'forward' | 'backward'
 
-const MANAGER_EASE = [0.22, 0.61, 0.36, 1] as const
 // The manager card's drop shadow (.manager-panel-shell in index.css), carried
 // by GenieModal's stand-in while the card is mid-genie.
-const MANAGER_SHADOW_DARK = '0 24px 64px -24px rgba(0,0,0,0.72), 0 8px 24px -16px rgba(0,0,0,0.5)'
-const MANAGER_SHADOW_LIGHT = '0 24px 64px -24px rgba(0,0,0,0.18), 0 8px 24px -16px rgba(0,0,0,0.1)'
-const MANAGER_SHELL_EASE = [0.16, 1, 0.3, 1] as const
-const MANAGER_OPEN_EASE = [0.16, 1, 0.3, 1] as const
-const MANAGER_CLOSE_EASE = [0.3, 0.9, 0.2, 1] as const
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(
@@ -140,7 +115,6 @@ const App: React.FC = () => {
   const launcherIsolation = getLauncherIsolation();
   const isolateOnboarding = launcherIsolation === 'onboarding' || launcherIsolation === 'global-surfaces';
   const isolatePermissionsToaster = launcherIsolation === 'permissions-toaster';
-  const isolateModals = launcherIsolation === 'no-modals' || launcherIsolation === 'global-surfaces';
   const isolateGlobalSurfaces = launcherIsolation === 'global-surfaces';
 
   // Default to launcher if not specified (dev mode safety). The overlay aux
@@ -302,12 +276,6 @@ const App: React.FC = () => {
      the Reranker sub-tab) left the user where they were. Reproduced live
      2026-09-15 before this fix. */
   const [settingsNav, setSettingsNav] = useState<{ tab: string; seq: number }>({ tab: 'general', seq: 0 });
-  const [activeManagerPanel, setActiveManagerPanel] = useState<ManagerPanel>(null);
-  const lastManagerPanelRef = useRef<Exclude<ManagerPanel, null>>('modes');
-  if (activeManagerPanel) lastManagerPanelRef.current = activeManagerPanel;
-  const [managerPanelDirection, setManagerPanelDirection] = useState<ManagerPanelDirection>('forward');
-  const managerDialogRef = useRef<HTMLDivElement>(null);
-  const managerOpenerRef = useRef<HTMLElement | null>(null);
   const reduceManagerMotion = useReducedMotion() ?? false;
 
   // The launcher's entrance after the splash: it is laid out under the black
@@ -338,29 +306,10 @@ const App: React.FC = () => {
     el.animate(keyframes, { delay, duration, fill: 'backwards' }).finished.then(reportRevealComplete, reportRevealComplete);
   }, [reportRevealComplete]);
 
-  const rememberManagerOpener = useCallback(() => {
-    const activeElement = document.activeElement;
-    managerOpenerRef.current = activeElement instanceof HTMLElement ? activeElement : null;
-  }, []);
-
-  const closeManagerPanel = useCallback(() => {
-    setActiveManagerPanel(null);
-  }, []);
-
   const openSettingsExclusive = useCallback((tab: string = 'general') => {
-    // Settings replaces the manager rather than closing back to its launcher trigger.
-    managerOpenerRef.current = null;
-    setActiveManagerPanel(null);
     setSettingsNav(prev => ({ tab, seq: prev.seq + 1 }));
     setIsSettingsOpen(true);
   }, []);
-
-  const openProfileExclusive = useCallback(() => {
-    if (!activeManagerPanel) rememberManagerOpener();
-    if (activeManagerPanel === 'modes') setManagerPanelDirection('forward');
-    setIsSettingsOpen(false);
-    setActiveManagerPanel('profile');
-  }, [activeManagerPanel, rememberManagerOpener]);
 
   // Settings › About's Search and Demo meeting: close Settings and ask the
   // Launcher to open its search bar / that meeting.
@@ -396,52 +345,6 @@ const App: React.FC = () => {
     return () => { off?.(); };
   }, []);
 
-  const openModesExclusive = useCallback(() => {
-    if (!activeManagerPanel) rememberManagerOpener();
-    if (activeManagerPanel === 'profile') setManagerPanelDirection('backward');
-    setIsSettingsOpen(false);
-    setActiveManagerPanel('modes');
-  }, [activeManagerPanel, rememberManagerOpener]);
-
-  useEffect(() => {
-    if (!activeManagerPanel) {
-      const opener = managerOpenerRef.current;
-      if (opener?.isConnected) opener.focus();
-      return;
-    }
-    const frame = requestAnimationFrame(() => managerDialogRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [activeManagerPanel]);
-
-  // Tab stays inside the manager. A handler on the card rather than an effect
-  // keyed on the panel: the card now mounts a render after the panel is set
-  // (it pours out through GenieModal), so an effect would find no dialog yet.
-  const handleManagerKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab') return;
-    const dialog = event.currentTarget;
-    const focusable = getFocusableElements(dialog);
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (document.activeElement === dialog) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    } else if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, []);
-  const [isPremiumActive, setIsPremiumActive] = useState(false);
-  const [hasLoadedLicense, setHasLoadedLicense] = useState(false);
-  const [planDetails, setPlanDetails] = useState<{ isPremium: boolean; plan?: string; provider?: string }>({ isPremium: false });
-
   // Overlay opacity — only meaningful when isOverlayWindow, but stored centrally
   // so it can be initialized once from localStorage and updated via IPC.
   const [overlayOpacity, setOverlayOpacity] = useState<number>(() => {
@@ -454,14 +357,7 @@ const App: React.FC = () => {
 
   const [meetingInterfaceTheme, setMeetingInterfaceThemeState] = useState<MeetingInterfaceTheme>(getMeetingInterfaceTheme);
 
-  // Profile state for ad targeting
-  const [hasProfile, setHasProfile] = useState(false);
-  const [isLauncherMainView, setIsLauncherMainView] = useState(true);
 
-  // Initialize Ads Campaign Manager
-  const [appStartTime] = useState<number>(Date.now());
-  const [lastMeetingEndTime, setLastMeetingEndTime] = useState<number | null>(null);
-  const [isProcessingMeeting, setIsProcessingMeeting] = useState<boolean>(false);
   
   // Ollama Auto-Pull State
   const [ollamaPullStatus, setOllamaPullStatus] = useState<'idle' | 'downloading' | 'complete' | 'failed'>('idle');
@@ -480,58 +376,9 @@ const App: React.FC = () => {
   // could not be saved. Shown for a few seconds in the corner notice.
   const [embeddingNotice, setEmbeddingNotice] = useState<EmbeddingDegradedNotice | null>(null);
 
-  // API check
-  const [hasNativelyApi, setHasNativelyApi] = useState<boolean>(false);
 
   // ── Onboarding toasters now handled by OnboardingOrchestrator ──
   // (No local state for permissions / trial promo toasters.)
-
-  // ── Free Trial global state ────────────────────────────────
-  const [activeTrial, setActiveTrial] = useState<{
-    expiresAt: string;
-    usage: TrialUsage;
-    /** The trial's allowances, carried from /v1/trial/status. */
-    limits?: TrialLimits;
-  } | null>(null);
-  // Dev-only: `?forceTrialEnded=1` opens the end-of-trial card for a design check.
-  const [showTrialExpiredModal, setShowTrialExpiredModal] = useState(() =>
-    import.meta.env.DEV && new URLSearchParams(window.location.search).has('forceTrialEnded')
-  );
-  // The last live trial the launcher saw, kept past its end for the ended
-  // card's usage sentence, and what ended it.
-  const lastSeenTrialRef = useRef<typeof activeTrial>(null);
-  useEffect(() => { if (activeTrial) lastSeenTrialRef.current = activeTrial; }, [activeTrial]);
-  const [trialEndedReason, setTrialEndedReason] = useState<'clock' | 'allowance'>('clock');
-  // The card is due (expired at launch) but still inside its 10 s delay: it
-  // already owns the card slot, so no other card can open under it.
-  const [trialEndedDue, setTrialEndedDue] = useState(false);
-  // 0:00: settle the expiry from the LOCAL clock and open the card at once,
-  // offline included, instead of waiting for the next poll (toaster policy §5
-  // row 2).
-  const handleTrialClockExpired = useCallback(() => {
-    window.electronAPI?.getLocalTrial?.().then((local: any) => {
-      if (local?.showEndedCard) { setActiveTrial(null); setShowTrialExpiredModal(true); }
-    }).catch(() => {});
-  }, []);
-  // Launcher only, like the trial poll (toaster policy §7.5). Nothing is drawn
-  // here: the time left is on Home's small trial card (TrialMeterToaster) and
-  // on the trial card in Settings › Plans.
-  useTrialExpiry(
-    !isolateGlobalSurfaces && (isLauncherWindow || isDefault) && activeTrial ? activeTrial.expiresAt : null,
-    handleTrialClockExpired,
-  );
-
-  const isManagerOpen = activeManagerPanel !== null;
-  const managerContentVariants = {
-    initial: reduceManagerMotion ? { opacity: 0 } : { opacity: 0, x: 10 },
-    animate: reduceManagerMotion
-      ? { opacity: 1, transition: { duration: 0 } }
-      : { opacity: 1, x: 0, transition: { duration: 0.32, ease: MANAGER_EASE } },
-    exit: reduceManagerMotion
-      ? { opacity: 0, transition: { duration: 0 } }
-      : { opacity: 0, x: -6, transition: { duration: 0.14, ease: MANAGER_EASE } },
-  };
-  const isAppReady = !isSettingsWindow && !isOverlayWindow && !isModelSelectorWindow && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen && isLauncherMainView;
 
   const orch = (isLauncherWindow || isDefault) ? getOrchestrator() : null;
   // Stable subscribe/snapshot refs for useSyncExternalStore — without these,
@@ -549,8 +396,8 @@ const App: React.FC = () => {
   // The update card is a full-window card too (2026-11-09): it opens only when
   // nothing else holds the screen, and while open it holds the card
   // scheduler's one slot, so no onboarding card opens over it.
-  const updateCardMayOpen = !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen
-    && !showTrialExpiredModal && !trialEndedDue && !orchState?.activeToasterId;
+  const updateCardMayOpen = !showStartup && showWelcome === false && !isSettingsOpen
+    && !orchState?.activeToasterId;
   const claimUpdateSlot = useCallback((force?: boolean) => (orch ? orch.claimExternalCard('update', { force }) : true), [orch]);
   const releaseUpdateSlot = useCallback(() => { orch?.releaseExternalCard('update'); }, [orch]);
   // First-run guide (components/guide/LauncherGuide.tsx). While it runs it holds
@@ -570,149 +417,6 @@ const App: React.FC = () => {
     });
     return () => { off?.(); orch.releaseExternalCard('first_run_guide'); };
   }, [orch, guideHoldsScreen]);
-  useEffect(() => {
-    if (guideHoldsScreen && (showTrialExpiredModal || trialEndedDue)) dispatchGuide({ type: 'trial_out' });
-  }, [guideHoldsScreen, showTrialExpiredModal, trialEndedDue]);
-  // ── Card scheduler inputs (toaster policy) ──────────────────────────────
-  // What decides which card is relevant (keys, plan, profile, JD, trial,
-  // extension, quota) is read live and re-read whenever it can have changed;
-  // the card ledger arrives from main and follows every cards:changed.
-  const refreshCardInputsRef = useRef<() => void>(() => {});
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-    const api = window.electronAPI;
-    let disposed = false;
-    // Refreshes overlap (focus, credentials, licence, extension); one carrying
-    // the /usage network call can land after a newer one. Only the latest writes.
-    let refreshSeq = 0;
-    const refresh = async () => {
-      const mine = ++refreshSeq;
-      const [creds, licence, profile, trialLocal, extension, lastCheckout, funnelEnabled] = await Promise.all([
-        api?.getStoredCredentials?.().catch(() => undefined),
-        api?.licenseGetDetails?.().catch(() => undefined),
-        api?.profileGetStatus?.().catch(() => undefined),
-        api?.getLocalTrial?.().catch(() => undefined),
-        api?.phoneMirrorGetInfo?.().catch(() => undefined),
-        // An older preload has no such call, and a failed read proves nothing: either way left out.
-        api?.funnelLastCheckout?.().catch(() => undefined),
-        api?.funnelEnabled?.().catch(() => undefined),
-      ]);
-      // The Auto Answer offer card (2026-12-13): main decides which card waits; read with the rest,
-      // so a licence or key change (still being confirmed, or moot now) is seen here too.
-      const autoAnswerOffer = await api?.getAutoAnswerOffer?.().catch(() => null);
-      const usage = creds?.hasNativelyKey ? await api?.getNativelyUsage?.().catch(() => undefined) : undefined;
-      if (disposed || mine !== refreshSeq) return;
-      setOrchestratorUserState({
-        ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout, funnelEnabled }),
-        adsAvailable: PREMIUM_ADS_AVAILABLE,
-        premiumInBuild: PREMIUM_IN_BUILD,
-        holidaySaleAvailable: HOLIDAY_SALE_AVAILABLE,
-        autoAnswerOffer: autoAnswerOffer === 'paid' || autoAnswerOffer === 'free' ? autoAnswerOffer : null,
-      });
-    };
-    refreshCardInputsRef.current = () => { void refresh(); };
-    const applyLedger = (ledger: unknown) => {
-      if (!disposed && ledger) setOrchestratorUserState({ cardLedger: ledger as never });
-    };
-    // Hand main this window's pre-ledger card history first (main ignores
-    // every import after the first), then load the ledger. Until it loads, no
-    // card stage shows.
-    let legacy = {};
-    // The trial campaign first: a stale claimed flag would retire the trial promo again.
-    try { resetRendererTrialClaim(localStorage); } catch { /* storage unavailable */ }
-    try { legacy = collectRendererLegacy(localStorage); } catch { /* storage unavailable */ }
-    Promise.resolve(api?.cardsImportLegacy?.(legacy))
-      .catch(() => undefined)
-      .then(() => api?.cardsGet?.())
-      .then((res) => { if (res?.ok) applyLedger(res.ledger); })
-      .catch(() => {});
-    void refresh();
-    const offs = [
-      api?.onCardsChanged?.(applyLedger),
-      api?.onCredentialsChanged?.(() => { void refresh(); }),
-      // Trial start, end and expiry all broadcast credentials-changed too
-      // (syncNativelyModelRuntime), so they need no subscription of their own.
-      api?.onLicenseStatusChanged?.(() => { void refresh(); }),
-      api?.onPhoneMirrorStatus?.(() => { void refresh(); }),
-      api?.onAutoAnswerOfferChanged?.(() => { void refresh(); }),
-    ];
-    // Quota climbs during the day: re-read on focus, at most every 5 minutes,
-    // so Max/Ultra can meet a Pro user who crossed 80 % without a relaunch.
-    let lastFocusRefresh = Date.now();
-    const onFocus = () => {
-      const now = Date.now();
-      if (now - lastFocusRefresh < CARD_INPUTS_FOCUS_REFRESH_MS) return;
-      lastFocusRefresh = now;
-      void refresh();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      disposed = true;
-      window.removeEventListener('focus', onFocus);
-      offs.forEach((off) => { try { off?.(); } catch { /* already gone */ } });
-    };
-  }, [isLauncherWindow, isDefault]);
-
-  // ── Server notices (2026-12-20) ─────────────────────────────────────────
-  // Main holds the messages the server signed (services/notices/NoticeService.ts).
-  // The launcher tells main it is on screen (mount and focus) so main can check
-  // if one is due, and reads the current notice into the orchestrator's user
-  // state; the card itself shows only when the orchestrator activates
-  // 'server_notice'. The check waits for picture downloads, so it is never
-  // awaited here: the current notice is read at once, again when the check is
-  // through, and on every notices:changed.
-  const [serverNotice, setServerNotice] = useState<RendererNotice | null>(null);
-  const refreshServerNoticeRef = useRef<() => Promise<RendererNotice | null>>(async () => null);
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-    const api = window.electronAPI;
-    let disposed = false;
-    // Reads overlap (mount, focus, the check finishing, notices:changed): only the latest writes.
-    let readSeq = 0;
-    // The same campaign with the same pictures, read again on focus, writes
-    // nothing: no App re-render and no orchestrator re-evaluation.
-    let lastIdentity = noticeIdentity(null);
-    const readCurrent = async (): Promise<RendererNotice | null> => {
-      const mine = ++readSeq;
-      const notice = (await api?.noticesGetCurrent?.().catch(() => null)) ?? null;
-      if (disposed || mine !== readSeq) return notice;
-      const identity = noticeIdentity(notice);
-      if (identity === lastIdentity) return notice;
-      lastIdentity = identity;
-      setServerNotice(notice);
-      setOrchestratorUserState({ serverNotice: notice ? { campaignId: notice.campaignId } : null });
-      return notice;
-    };
-    refreshServerNoticeRef.current = readCurrent;
-    const launcherShown = () => {
-      api?.noticesCheckIfDue?.()
-        .catch(() => undefined)
-        .then(() => { if (!disposed) void readCurrent(); });
-      void readCurrent();
-    };
-    launcherShown();
-    const offChanged = api?.onNoticesChanged?.(() => { void readCurrent(); });
-    window.addEventListener('focus', launcherShown);
-    return () => {
-      disposed = true;
-      window.removeEventListener('focus', launcherShown);
-      try { offChanged?.(); } catch { /* already gone */ }
-    };
-  }, [isLauncherWindow, isDefault]);
-  const refreshServerNotice = useCallback(() => refreshServerNoticeRef.current(), []);
-
-  // Profile / JD edits happen in the managers and keys in Settings: re-read
-  // the inputs when either closes.
-  useEffect(() => {
-    if (!isSettingsOpen && !isManagerOpen) refreshCardInputsRef.current();
-  }, [isSettingsOpen, isManagerOpen]);
-
-  // The Trial ended card owns the screen while it is open.
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-    setOrchestratorUserState({ trialEndedOpen: (showTrialExpiredModal || trialEndedDue) && !guideHoldsScreen });
-  }, [showTrialExpiredModal, trialEndedDue, guideHoldsScreen, isLauncherWindow, isDefault]);
-
   // Start the onboarding orchestrator (launcher window only). Stages are
   // registered lazily; the drain loop only runs while foreground + homepage
   // mounted.
@@ -739,15 +443,15 @@ const App: React.FC = () => {
     // stageCatalog stays dynamic — it is a `.mjs`-only module with no other
     // importer, so the dynamic boundary is the only thing keeping it out of
     // the launcher's initial bundle.
-    import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
+    import('./lib/onboarding/stageCatalog.ts').then(({ STAGES }) => {
       if (cancelled) return;
       const orch = getOrchestrator();
-      orch.start([...STAGES, QUIET_WINDOW_STAGE]);
+      orch.start(STAGES);
       stopFn = () => orch.stop();
-      // DEV-only card overrides (?forceCard, ?forceAd, ?review=force,
+      // DEV-only card overrides (?forceCard, ?review=force,
       // ?extToaster=force): the card goes through the orchestrator, takes the
       // one slot like any card, and records no ledger outcome (spec §10).
-      const forced = import.meta.env.DEV ? forcedCardFromQuery(window.location.search, { adsAvailable: PREMIUM_ADS_AVAILABLE }) : null;
+      const forced = import.meta.env.DEV ? forcedCardFromQuery(window.location.search) : null;
       if (forced) orch.forceCard(forced);
     });
     return () => {
@@ -756,16 +460,6 @@ const App: React.FC = () => {
     };
   }, [isLauncherWindow, isDefault, isolateOnboarding]);
 
-  // Push user-state patches to the orchestrator as plan/profile state evolves.
-  useEffect(() => {
-    setOrchestratorUserState({
-      isPremium: isPremiumActive,
-      hasProfile,
-      hasNativelyKey: hasNativelyApi,
-      hasTrialToken: !!activeTrial,
-    });
-  }, [isPremiumActive, hasProfile, hasNativelyApi, activeTrial]);
-
   // Pause the orchestrator while a foreground settings surface is open so
   // toasters never appear over the user's settings interaction. On the way
   // out, resume only once the card has poured back into the slot: a toaster
@@ -773,7 +467,7 @@ const App: React.FC = () => {
   const surfaceWasOpenRef = useRef(false);
   useEffect(() => {
     if (!isLauncherWindow && !isDefault) return;
-    if (isSettingsOpen || isManagerOpen) {
+    if (isSettingsOpen) {
       surfaceWasOpenRef.current = true;
       emitOrchestratorEvent({ type: 'launcher:unmounted' });
       return;
@@ -785,23 +479,7 @@ const App: React.FC = () => {
     surfaceWasOpenRef.current = false;
     const t = setTimeout(() => emitOrchestratorEvent({ type: 'launcher:mounted' }), GENIE_CLOSE_MS);
     return () => clearTimeout(t);
-  }, [isSettingsOpen, isManagerOpen, isLauncherWindow, isDefault]);
-
-  // Settings keeps priority; the shared manager owns a single Escape path for
-  // both Modes and Profile Intelligence.
-  useEffect(() => {
-    if (!isSettingsOpen && !isManagerOpen) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.preventDefault();
-      if (isSettingsOpen) { setIsSettingsOpen(false); return; }
-      closeManagerPanel();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [isSettingsOpen, isManagerOpen, closeManagerPanel]);
-
-
+  }, [isSettingsOpen, isLauncherWindow, isDefault]);
 
   useEffect(() => {
     // Track app opens for global gating
@@ -877,139 +555,6 @@ const App: React.FC = () => {
       fallbackLocal();
     }
 
-    // Basic status check for campaign targeting
-    window.electronAPI?.profileGetStatus?.().then(s => setHasProfile(s?.hasProfile || false)).catch(() => {});
-    // Load full plan details for targeted ad delivery (plan tier + provider).
-    window.electronAPI?.licenseGetDetails?.()
-      .then(details => {
-        setPlanDetails(details ?? { isPremium: false });
-        setIsPremiumActive(details?.isPremium ?? false);
-        setHasLoadedLicense(true);
-      })
-      .catch(() => {
-        // Fallback: async premium check if licenseGetDetails is unavailable
-        const premiumCheck = window.electronAPI?.licenseCheckPremiumAsync ?? window.electronAPI?.licenseCheckPremium;
-        if (premiumCheck) {
-          premiumCheck().then((active: boolean) => {
-            setIsPremiumActive(active);
-            setPlanDetails({ isPremium: active });
-            setHasLoadedLicense(true);
-          }).catch(() => setHasLoadedLicense(true));
-        } else {
-          setHasLoadedLicense(true);
-        }
-      });
-
-    // Also check for Natively API key
-    window.electronAPI?.getStoredCredentials?.()
-      .then((creds) => setHasNativelyApi(!!creds?.hasNativelyKey))
-      .catch(() => {});
-
-    // ── Trial: check stored token and start polling if active ──
-    // Only the launcher keeps the trial clock (toaster policy §7.5): App also
-    // mounts in the overlay, and every poll there could settle the expiry too.
-    const ownsTrialClock = isLauncherWindow || isDefault;
-    let trialPollId: ReturnType<typeof setInterval> | null = null;
-    let trialEndedTimer: ReturnType<typeof setTimeout> | null = null;
-    const checkTrial = async () => {
-      try {
-        const res = await window.electronAPI?.getTrialStatus?.();
-        if (!res?.ok) return;
-        if (res.expired) {
-          setActiveTrial(null);
-          // Main settles the expiry: the profile wipe runs there, once per trial
-          // and never for a licensed user, and main says whether the user still
-          // has to choose (toaster policy Phase 0, settleExpiredTrial).
-          if (res.showEndedCard) setShowTrialExpiredModal(true);
-          if (trialPollId) { clearInterval(trialPollId); trialPollId = null; }
-        } else {
-          setActiveTrial({
-            expiresAt: res.expires_at ?? '',
-            usage:     res.usage     ?? { ai: 0, ai_tokens: 0, stt_seconds: 0, search: 0 },
-            limits:    (res as { limits?: TrialLimits }).limits,
-          });
-        }
-      } catch { /* ignore — non-critical */ }
-    };
-    if (ownsTrialClock) window.electronAPI?.getLocalTrial?.().then((local: any) => {
-      if (!local?.hasToken) return;
-      if (local.expired) {
-        // Already expired at launch. Main has settled it (wiped once if due) and
-        // says whether the user still has to choose; a licence or key replaced
-        // the trial otherwise, and the token is already gone.
-        if (local.showEndedCard) {
-          setTrialEndedDue(true);
-          trialEndedTimer = setTimeout(() => { trialEndedTimer = null; setShowTrialExpiredModal(true); }, 10_000);
-        }
-        return;
-      }
-      // Seed the trial from the LOCAL token before the first poll answers.
-      //
-      // This is the "closed the app and reopened it inside the 30 minutes and
-      // the trial was gone" report. The trial was fine — the countdown just
-      // had nothing to render: activeTrial was only ever set from
-      // checkTrial(), a network call, so on every relaunch the banner stayed
-      // absent until /v1/trial/status came back, and stayed absent FOREVER if
-      // that call failed (it returns early on !ok, offline included).
-      //
-      // expiresAt is stored locally at start, so the clock is already knowable
-      // offline. Usage starts at zero and is replaced by the poll below —
-      // the settings panel has seeded itself exactly this way all along.
-      setActiveTrial({
-        expiresAt: local.expiresAt ?? '',
-        usage: { ai: 0, ai_tokens: 0, stt_seconds: 0, search: 0 },
-      });
-      checkTrial();
-      trialPollId = setInterval(checkTrial, 30_000);
-    }).catch(() => {});
-
-    // Listen for trial-ended event (emitted by trial:end-byok IPC)
-    const removeTrialListener = window.electronAPI?.onTrialEnded?.((data) => {
-      setActiveTrial(null);
-      // The trial's AI allowance ran out before its clock (main:
-      // endTrialForUsedAllowance): the same end as at 30 minutes, card included,
-      // now rather than at the next poll.
-      if (data?.choice === 'allowance') {
-        setTrialEndedReason('allowance');
-        if (data.showEndedCard && ownsTrialClock) setShowTrialExpiredModal(true);
-        if (trialEndedTimer) { clearTimeout(trialEndedTimer); trialEndedTimer = null; }
-        if (trialPollId) { clearInterval(trialPollId); trialPollId = null; }
-        return;
-      }
-      // The BYOK exit is announced while its card is still Cleaning up; that
-      // card closes itself once the user leaves "All set". Every other ending
-      // (a licence or key superseded the trial) takes the card away.
-      if (data?.choice !== 'byok') {
-        setShowTrialExpiredModal(false);
-        setTrialEndedDue(false);
-      }
-      if (trialEndedTimer) { clearTimeout(trialEndedTimer); trialEndedTimer = null; }
-      if (trialPollId) { clearInterval(trialPollId); trialPollId = null; }
-    });
-
-    // …and for a trial STARTED mid-session (trial:start IPC). Until this existed
-    // the trial state above was read exactly once, on mount, so pressing Start
-    // anywhere — the settings card or the promo toaster — left this component
-    // believing there was no trial: no countdown banner, and both Pro managers
-    // (Modes, Profile Intelligence) still showing their gate, until a relaunch.
-    const removeTrialStartedListener = window.electronAPI?.onTrialStarted?.((data) => {
-      setActiveTrial({
-        expiresAt: data?.expiresAt ?? '',
-        usage: data?.usage ?? { ai: 0, ai_tokens: 0, stt_seconds: 0, search: 0 },
-        limits: data?.limits as TrialLimits | undefined,
-      });
-      setShowTrialExpiredModal(false);
-      setTrialEndedDue(false);
-      // Start the status poll if the mount path did not (it only starts one when
-      // a token already existed). Guarded so a re-issue of the same trial — the
-      // API is idempotent per hardware id — cannot leak a second interval, which
-      // would also be the only thing that ever notices this trial expiring.
-      if (ownsTrialClock && !trialPollId) {
-        checkTrial();
-        trialPollId = setInterval(checkTrial, 30_000);
-      }
-    });
-
     // ── Onboarding orchestrator — push user-state patches ─────
     // The orchestrator owns scheduling; we just feed it the latest user state.
     if (isLauncherWindow || isDefault) {
@@ -1042,25 +587,11 @@ const App: React.FC = () => {
             }
             setOrchestratorUserState({
               permissionsNeedAttention: startupPermissionsAttention(p, record, Date.now()),
-              extensionSupported: true, // updated by phoneMirrorGetInfo below
             });
           })
           .catch(() => {});
       }
 
-      // Donation status (support toaster gate)
-      window.electronAPI?.getDonationStatus?.()
-        .then(s => setOrchestratorUserState({ donationShouldShow: s?.shouldShow ?? false }))
-        .catch(() => {});
-
-      // Extension connection state
-      window.electronAPI?.phoneMirrorGetInfo?.()
-        .then(info => setOrchestratorUserState({
-          extensionConnected: info?.extensionConnected ?? false,
-          extensionSupported: true,
-          isV2_8_OrNewer: true, // min version handled inside the stage skipWhen
-        }))
-        .catch(() => {});
     }
 
     // Listen for open-settings-tab events from other windows (e.g. overlay Modes button)
@@ -1071,8 +602,6 @@ const App: React.FC = () => {
     // Listen for meeting processing completion to trigger post-meeting ads
     const removeMeetingsListener = window.electronAPI?.onMeetingsUpdated?.(() => {
       console.log("[App.tsx] Meetings updated (processing finished), starting ad delay timer");
-      setIsProcessingMeeting(false);
-      setLastMeetingEndTime(Date.now());
     });
 
     // Listen for Ollama Auto-Pull Progress
@@ -1163,13 +692,6 @@ const App: React.FC = () => {
       });
     }
 
-    // Listen for real-time license status changes (activation, revocation, deactivation)
-    const removeLicenseListener = window.electronAPI?.onLicenseStatusChanged?.((data) => {
-      setIsPremiumActive(data.isPremium);
-      setPlanDetails(prev => ({ ...prev, isPremium: data.isPremium, ...(data.plan ? { plan: data.plan } : {}) }));
-      setHasLoadedLicense(true);
-    });
-
     return () => {
       if (removeMeetingsListener) removeMeetingsListener();
       if (removeProgress) removeProgress();
@@ -1182,11 +704,6 @@ const App: React.FC = () => {
       if (bannerResetTimer) clearTimeout(bannerResetTimer);
       if (embeddingNoticeTimer) clearTimeout(embeddingNoticeTimer);
       if (removeReindexProgress) removeReindexProgress();
-      if (removeLicenseListener) removeLicenseListener();
-      if (trialPollId) clearInterval(trialPollId);
-      if (trialEndedTimer) clearTimeout(trialEndedTimer);
-      if (removeTrialListener) removeTrialListener();
-      if (removeTrialStartedListener) removeTrialStartedListener();
       if (removeOpenSettingsTab) removeOpenSettingsTab();
     }
   }, []);
@@ -1252,10 +769,7 @@ const App: React.FC = () => {
     }
   };
 
-  // `calendar`: a start asked for from a calendar event (Settings › Calendar's
-  // Start Natively), so the session is linked to that event from the first
-  // second rather than matched by time. Guarded because a click handler could
-  // hand this an event object.
+  // A notification can link the new session to an existing calendar event.
   const handleStartMeeting = async (calendar?: { title: string; calendarEventId: string }) => {
     const linked = calendar && typeof calendar === 'object' && typeof calendar.calendarEventId === 'string' ? calendar : undefined;
     try {
@@ -1304,11 +818,6 @@ const App: React.FC = () => {
     }
   };
 
-  // Settings › Calendar's "Start Natively" on a meeting: close Settings and
-  // start through the same path as the Launcher's button (saved devices,
-  // retention, the mic-permission recovery), linked to that event. Settings
-  // lives in this renderer, so a DOM event carries it; a running meeting is
-  // left alone, as the Launcher's button does.
   const startMeetingRef = useRef(handleStartMeeting);
   startMeetingRef.current = handleStartMeeting;
   // A notification's Start (a detected call, the calendar reminder) arrives from
@@ -1322,19 +831,10 @@ const App: React.FC = () => {
       void startMeetingRef.current(typeof req.calendarEventId === 'string' ? { title: String(req.title || ''), calendarEventId: req.calendarEventId } : undefined);
       analytics.trackCommandExecuted(from);
     };
-    const onStartForEvent = (e: Event) => {
-      const detail = (e as CustomEvent<{ title?: string; calendarEventId?: string }>).detail;
-      if (!detail || typeof detail.calendarEventId !== 'string') return;
-      void start(detail, 'start_natively_from_calendar');
-    };
-    window.addEventListener('natively:start-meeting-for-event', onStartForEvent);
     const offRequest = window.electronAPI?.onMeetingStartRequest?.((req) => {
       void start(req, req.via === 'reminder' ? 'start_natively_from_reminder' : 'start_natively_from_detection');
     });
-    return () => {
-      window.removeEventListener('natively:start-meeting-for-event', onStartForEvent);
-      offRequest?.();
-    };
+    return () => offRequest?.();
   }, []);
 
   // The pill's Stop is ended in main (it used to round-trip through this
@@ -1343,7 +843,6 @@ const App: React.FC = () => {
   const handleMeetingEnded = () => {
     console.log("[App.tsx] meeting ended from the pill");
     analytics.trackMeetingEnded();
-    setIsProcessingMeeting(true);
   };
 
   // What the overlay paints for the pick: Default is Lavender.
@@ -1548,9 +1047,6 @@ const App: React.FC = () => {
                     request={launcherRequest}
                     onStartMeeting={handleStartMeeting}
                     onOpenSettings={(tab = 'general') => openSettingsExclusive(tab)}
-                    onOpenProfile={() => openProfileExclusive()}
-                    onOpenModes={() => openModesExclusive()}
-                    onPageChange={setIsLauncherMainView}
                     ollamaPullStatus={ollamaPullStatus}
                     ollamaPullPercent={ollamaPullPercent}
                     ollamaPullMessage={ollamaPullMessage}
@@ -1563,77 +1059,9 @@ const App: React.FC = () => {
                   }}
                   initialTab={settingsNav.tab}
                   initialTabSeq={settingsNav.seq}
-                  initialIsPremium={hasLoadedLicense ? isPremiumActive : null}
-                  initialHasNativelyKey={hasNativelyApi}
-                  closeInstantly={isManagerOpen}
-                  onOpenModes={openModesExclusive}
-                  onOpenProfile={openProfileExclusive}
                   onOpenSearch={openLauncherSearch}
                   onOpenMeeting={openLauncherMeeting}
                 />
-                {/* Modes and Profile Intelligence share one card, which pours out
-                    of and back into the bottom of the window like every other
-                    popup (GenieModal). The genie is keyed on the manager being
-                    open, not on which panel it shows, so switching panels keeps
-                    its crossfade. Handing over to Settings skips the close: only
-                    the incoming card pours. */}
-                <GenieModal
-                  open={activeManagerPanel !== null}
-                  label="ManagerPanel"
-                  // One picture set per panel. On close the panel is already
-                  // null, so the last one shown names it.
-                  snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
-                  // Profile Intelligence always opens on Identity; Modes opens
-                  // on whichever mode it restores, which the genie remembers.
-                  openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
-                  closeInstantly={isSettingsOpen}
-                  onBackdropClick={closeManagerPanel}
-                  onOpened={() => managerDialogRef.current?.focus()}
-                  backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
-                  wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
-                  cardRef={managerDialogRef}
-                  cardClassName={`manager-panel-shell rounded-2xl border border-border-muted bg-bg-elevated ${isLight ? 'shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_24px_48px_-12px_rgba(0,0,0,0.16),0_8px_16px_-6px_rgba(0,0,0,0.06)]' : 'shadow-2xl'}`}
-                  cardProps={{
-                    'data-testid': 'manager-panel-host',
-                    role: 'dialog',
-                    'aria-modal': true,
-                    'aria-label': activeManagerPanel === 'modes' ? 'Modes Manager' : 'Profile Intelligence',
-                    tabIndex: -1,
-                    onKeyDown: handleManagerKeyDown,
-                  }}
-                  shadow={isLight ? MANAGER_SHADOW_LIGHT : MANAGER_SHADOW_DARK}
-                  radius={16}
-                >
-                  {activeManagerPanel && (
-                    <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={activeManagerPanel}
-                      data-testid={`manager-panel-${activeManagerPanel}`}
-                      variants={managerContentVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="h-full w-full"
-                    >
-                      {activeManagerPanel === 'modes' ? (
-                        <ModesSettings
-                          onClose={closeManagerPanel}
-                          isPremium={isPremiumActive}
-                          isLoaded={hasLoadedLicense}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      ) : (
-                        <ProfileIntelligenceSettings
-                          onClose={closeManagerPanel}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      )}
-                    </motion.div>
-                    </AnimatePresence>
-                  )}
-                </GenieModal>
                 <ToastViewport />
               </ToastProvider>
             </QueryClientProvider>
@@ -1654,22 +1082,15 @@ const App: React.FC = () => {
 
       <div data-opacity-preview-surface="">
         {!isolateGlobalSurfaces && <UpdateBanner canOpen={updateCardMayOpen} claimSlot={claimUpdateSlot} releaseSlot={releaseUpdateSlot} />}
-        {!isolateGlobalSurfaces && <NativelyQuotaBanner />}
         {/* A call was detected: Start / Not now, and the countdown when Start automatically is on. */}
         {!isolateGlobalSurfaces && (isLauncherWindow || isDefault) && <MeetingOfferToast />}
         {/* The running trial's clock and its two allowances, on Home only. */}
-        {!isolateGlobalSurfaces && (isLauncherWindow || isDefault) && <TrialMeterToaster trial={activeTrial} ready={isAppReady && !showTrialExpiredModal} onSeePlans={() => openSettingsExclusive('plans')} />}
 
         {/* Orchestrated onboarding toasters (single-slot, controlled by OnboardingOrchestrator) */}
         {/* Not under the first-launch welcome: its cards follow Get started. */}
         {!isolateOnboarding && showWelcome === false && (
           <OrchestratorProvider>
-            <OrchestratedToasterHost
-              onOpenSettings={openSettingsExclusive}
-              onOpenProfile={openProfileExclusive}
-              serverNotice={serverNotice}
-              refreshServerNotice={refreshServerNotice}
-            />
+            <OrchestratedToasterHost />
           </OrchestratorProvider>
         )}
         {/* The first-run guide's launcher steps (1 and 5), after the Plans card. */}
@@ -1677,40 +1098,6 @@ const App: React.FC = () => {
           <LauncherGuide onOpenSettings={openSettingsExclusive} onOpenMeeting={openLauncherMeeting} onShowHome={openLauncherHome} />
         )}
 
-
-        {/* Back from a checkout opened in Russia, Belarus or Ukraine: did the payment fail? */}
-        {!isolateModals && (isLauncherWindow || isDefault) && <CheckoutHelpPrompt />}
-        {/* Back from any other checkout: the key is in the email, and goes here. */}
-        {!isolateModals && (isLauncherWindow || isDefault) && <KeyArrivalPrompt />}
-
-        {/* Post-trial upgrade modal — shown when trial expires */}
-        {!isolateModals && (isLauncherWindow || isDefault) && showTrialExpiredModal && !guideHoldsScreen && (
-          <FreeTrialModal
-            // activeTrial is already cleared when the card opens: the last
-            // figures seen, never zeros (src/lib/trial/endedTrialUsage.mjs).
-            usage={activeTrial?.usage ?? usageForEndedCard(lastSeenTrialRef.current, trialEndedReason)}
-            onByok={async (opts) => {
-              // A wipe that did not finish must not read as "All set": the card
-              // shows the error with Try again (toaster policy §5 row 5). After
-              // repeated failures it may end the trial anyway (opts.force).
-              const res = await window.electronAPI?.endTrialByok?.(opts);
-              if (!res?.success) throw new Error('wipe_failed');
-              return { wipeIncomplete: !!res.wipeIncomplete };
-            }}
-            onStandard={async () => {
-              // The profile wipe already ran once, at expiry (main,
-              // settleExpiredTrial). Standard has no modes access.
-              await window.electronAPI?.modesSetActive?.(null).catch(() => {});
-            }}
-            onDone={(reason) => {
-              setShowTrialExpiredModal(false);
-              setTrialEndedDue(false);
-              setActiveTrial(null);
-              // "Add my keys" after a finished BYOK exit.
-              if (reason === 'byok') openSettingsExclusive('ai-providers');
-            }}
-          />
-        )}
 
       </div>
     </div>

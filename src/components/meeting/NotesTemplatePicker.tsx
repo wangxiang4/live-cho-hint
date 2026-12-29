@@ -24,11 +24,10 @@ export const NotesTemplatePicker: React.FC<{
     currentName: string;
     disabled: boolean;
     /** Template ids main refused for want of Pro. */
-    needsPro: ReadonlySet<string>;
     isLight: boolean;
     onPick: (option: TemplateOption) => void;
     t: (s: string) => string;
-}> = ({ options, currentName, disabled, needsPro, isLight, onPick, t }) => {
+}> = ({ options, currentName, disabled, isLight, onPick, t }) => {
     const [open, setOpen] = useState(false);
     const [closing, setClosing] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
@@ -109,7 +108,6 @@ export const NotesTemplatePicker: React.FC<{
             >
                 <p className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-text-tertiary">{t('Regenerate as')}</p>
                 {options.map((opt, i) => {
-                    const gated = needsPro.has(opt.id);
                     return (
                         <button
                             key={opt.id}
@@ -118,9 +116,6 @@ export const NotesTemplatePicker: React.FC<{
                             role="menuitemradio"
                             aria-checked={opt.current}
                             tabIndex={-1}
-                            // A template marked "Needs Natively Pro" stays pickable: after
-                            // buying Pro or starting a trial it simply works, and main
-                            // checks again either way (notesTemplateGate.ts).
                             onClick={() => { close(true); if (!opt.current) onPick(opt); }}
                             className={`w-full min-h-[26px] flex items-center gap-2 pl-2.5 pr-2 py-1 rounded-[5px] text-left text-[12px] font-medium focus-visible:outline-none transition-colors ${opt.current
                                 ? 'text-text-primary'
@@ -129,7 +124,6 @@ export const NotesTemplatePicker: React.FC<{
                                 : 'hover:bg-white/[0.06] focus-visible:bg-white/[0.06]'}`}
                         >
                             <span className="flex-1 min-w-0 truncate">{opt.name}</span>
-                            {gated && <span className="shrink-0 text-[11px] text-text-tertiary">{t('Needs Natively Pro')}</span>}
                             {opt.current && <Check className="w-3 h-3 shrink-0 opacity-70" strokeWidth={2.5} aria-hidden="true" />}
                         </button>
                     );

@@ -34,7 +34,6 @@ test('the shared roles use the title face at 600', () => {
 test('stylesheet-scoped titles use the same face', () => {
   const checks = [
     ['src/components/settings/AIProvidersSettings.tsx', ['aip-title', 'aip-row-title', 'aip-card-title']],
-    ['src/components/settings/CalendarSettings.css', ['cp-label', 'cp-card-label']],
   ];
   for (const [file, classes] of checks) {
     const src = read(file);

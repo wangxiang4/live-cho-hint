@@ -31,7 +31,6 @@ import {
     WHITE_ON_TRANSPARENT_MARKS,
 } from '../ui/aiProviderMarks';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
-import { AGENTROUTER_REFERRAL_URL, FLUXION_REFERRAL_URL } from '../../lib/partnerLinks';
 import { isKnownFastModel } from '../../lib/fastModelHint.mjs';
 import { compareCredentialStores, credentialStoreName, describeResolveFailure, formatSavedAt } from '../../lib/credentialStoresConflict.mjs';
 import { LiquidGlassBadge } from '../../ui-components/LiquidGlassBadge';
@@ -1575,14 +1574,12 @@ export const CLOUD_PROVIDERS = [
     // Also a gateway, but NOT opt-in: 36 models, and its catalogue endpoint is
     // scoped to the key's group. The one provider here with a second required
     // setting — see the protocol selector passed as `extraControls` below.
-    // Natively's partner link (sponsor): new sign-ups get $3 in API credit.
     // Shown as Sidrune AI, Fluxion AI's name since Oct 2026. The id, the stored
     // key and the API host are unchanged, so existing keys keep working.
-    { id: 'fluxion' as const, name: 'Sidrune AI', placeholder: 'sk-...', url: FLUXION_REFERRAL_URL },
+    { id: 'fluxion' as const, name: 'Sidrune AI', placeholder: 'sk-...', url: 'https://sidrune.ai' },
     // A gateway like Fluxion: four models, key-scoped catalogue, NOT opt-in.
-    // Nothing extra to configure — its protocol is chosen per model. "Get API
-    // key" is Natively's own AgentRouter referral link.
-    { id: 'agentrouter' as const, name: 'AgentRouter', placeholder: 'sk-...', url: AGENTROUTER_REFERRAL_URL },
+    // Its protocol is chosen per model.
+    { id: 'agentrouter' as const, name: 'AgentRouter', placeholder: 'sk-...', url: 'https://agentrouter.org' },
     { id: 'groq'     as const, name: 'Groq',     placeholder: 'gsk_...',    url: 'https://console.groq.com/keys' },
     { id: 'openai'   as const, name: 'OpenAI',   placeholder: 'sk-...',     url: 'https://platform.openai.com/api-keys' },
     { id: 'claude'   as const, name: 'Claude',   placeholder: 'sk-ant-...', url: 'https://console.anthropic.com/settings/keys' },
@@ -5449,14 +5446,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             <div className="aip-card p-5 flex items-center justify-between gap-4">
                     <div className="min-w-0">
                         <label className="block mb-0 aip-row-title">{t('Background Model')}</label>
-                        <p className="text-xs aip-muted mt-0.5">{t("Auto Answer's checks, quick decisions and Fast Response Mode.")}</p>
-                        {/* Advisory only: a big pick silently re-creates the latency
-                            problem the measured judge ladder exists to avoid, but a
-                            hard filter would need a hand-maintained list that goes
-                            stale on every model retirement. */}
-                        {!isKnownFastModel(fastModel) && (
-                            <p className="text-xs aip-warn-fg mt-0.5 font-medium">{t('Large models make Auto Answer slower. Pick a small tier for the best results.')}</p>
-                        )}
+                        <p className="text-xs aip-muted mt-0.5">{t("Quick background tasks and Fast Response Mode.")}</p>
+
                     </div>
                     <ModelSelect
                         containerClassName={AIP_ACTIVE_SELECT_CONTAINER}
@@ -5663,7 +5654,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                             <label className="block mb-0 aip-row-title">{t('Natively AI as backup')}</label>
                             <p className="text-xs aip-muted mt-0.5">
                                 {!hasPlanKey
-                                    ? t('Comes with a Natively plan. Add your Natively API key in Plans & Billing to use it.')
+                                    ? t('Select a configured provider to use this model.')
                                     : planAiOn
                                         ? t('If your own AI can\'t answer, Natively\'s AI answers instead. It also runs a few background jobs. Uses your plan\'s AI usage.')
                                         : t('Off. Only your own AI answers. Your plan\'s AI usage isn\'t touched.')}

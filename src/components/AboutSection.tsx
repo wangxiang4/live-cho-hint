@@ -4,7 +4,7 @@ import { useT } from '../i18n';
 import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
-    HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
+    HardDrive, Sliders, Lock, ArrowRight, Check,
     MessagesSquare, AppWindow, ALargeSmall, KeyRound,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
@@ -106,7 +106,6 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 3.3.1 rows moved out. The holiday sale is not a row: it ends on 10 January
 // and this list does not.
 const WHATS_NEW: AboutItem[] = [
-    { title: 'Sharper Auto Answer model', body: 'It catches more of the questions meant for you, and decides before it starts writing. In Intelligence.', Icon: AutoAnswerIcon },
     { title: 'Earlier answers stay', body: 'Ask a new question while one is still being answered, and both answers keep going. In the overlay.', Icon: MessagesSquare },
     { title: 'Text size', body: 'Larger or smaller answers, code and transcript, and an open overlay follows at once. In Overlay.', Icon: ALargeSmall },
     { title: 'Your own AI first', body: 'When your model is slow or fails, your other providers step in before Natively AI. In AI Providers.', Icon: KeyRound },
@@ -141,9 +140,6 @@ const PRIVACY: AboutItem[] = [
 
 const REPO_URL = 'https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant';
 const DONATE_URL = 'https://buymeacoffee.com/evinjohnn';
-// The website's affiliate page (natively-website src/pages/programs/Affiliate.tsx).
-// Its join button goes to the affiliate portal (natively.affonso.io).
-const AFFILIATE_URL = 'https://heynatively.com/affiliate';
 
 const CREATOR_LINKS = [
     { label: 'GitHub', url: REPO_URL, Icon: Github },
@@ -374,9 +370,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
         { title: t('Telegram'), body: t('Early betas, direct help from the community, and usage tips.'), action: actionButton(t('Join'), 'https://t.me/nativelyaichat', Send, 'group-hover:text-sky-500') },
         { title: t('LinkedIn'), body: t('Follow the climb to the top of AI note-taking assistants.'), action: actionButton(t('Follow'), 'https://www.linkedin.com/company/nativley-ai', Linkedin, 'group-hover:text-sky-600') },
         { title: t('Report an Issue'), body: t('Found a bug? Let us know so we can fix it.'), action: actionButton(t('Report'), `${REPO_URL}/issues`, Bug, 'group-hover:text-red-500', false) },
-        { title: t('Affiliate Program'), body: t('Recommend Natively and earn a commission on every sale.'), action: actionButton(t('Affiliate'), AFFILIATE_URL, HandCoins, 'group-hover:text-emerald-500', false) },
         { title: t('Get in Touch'), body: t('Open for professional collaborations and job offers.'), action: actionButton(t('Contact Me'), 'mailto:evin@heynatively.com', Mail, 'group-hover:text-accent-primary', false) },
-        { title: t('Support Development'), body: t('Natively is independent source-available software.'), action: actionButton(t('Support Project'), DONATE_URL, Heart, 'group-hover:text-pink-500') },
     ];
 
     // A row's glyph (neutral, the tile's own colour), and the button that takes

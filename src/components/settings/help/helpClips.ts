@@ -41,8 +41,6 @@ import shareDark from '../../../assets/help/share-dark.webm';
 import shareLight from '../../../assets/help/share-light.webm';
 import mcpDark from '../../../assets/help/mcp-dark.webm';
 import mcpLight from '../../../assets/help/mcp-light.webm';
-import calendarDark from '../../../assets/help/calendar-dark.webm';
-import calendarLight from '../../../assets/help/calendar-light.webm';
 import searchDark from '../../../assets/help/search-dark.webm';
 import searchLight from '../../../assets/help/search-light.webm';
 import permissionsCardDark from '../../../assets/help/permissions-card-dark.webp';
@@ -155,12 +153,6 @@ export const HELP_CLIPS = {
     label: "Settings, Connectors: MCP is turned on, then the setup for Claude Code, Claude Desktop, Cursor and Codex is shown in turn (blurred in this recording).",
     dark: { src: mcpDark, size: [972, 694], duration: 10.43, chapters: [{ at: 0.51, label: "Turn it on" }, { at: 4.91, label: "Pick your app" }] },
     light: { src: mcpLight, size: [972, 694], duration: 10.47, chapters: [{ at: 0.51, label: "Turn it on" }, { at: 4.92, label: "Pick your app" }] },
-  },
-  // A demo week (example.com people), served to the recording instance in memory.
-  calendar: {
-    label: "Settings, Calendar: Connect on Google Calendar links a demo account, the week's meetings appear by day, Start Natively shows on the meeting about to begin, then Detect meetings.",
-    dark: { src: calendarDark, size: [972, 694], duration: 17.2, chapters: [{ at: 0.51, label: "Connect it" }, { at: 4.19, label: "See your week" }, { at: 9.44, label: "Start a meeting" }, { at: 12.91, label: "Detect meetings" }] },
-    light: { src: calendarLight, size: [972, 694], duration: 17.23, chapters: [{ at: 0.51, label: "Connect it" }, { at: 4.2, label: "See your week" }, { at: 9.45, label: "Start a meeting" }, { at: 12.91, label: "Detect meetings" }] },
   },
   search: {
     label: "The Launcher: search opens, typing a name finds a past meeting, and choosing it opens that meeting.",

@@ -124,7 +124,8 @@ test('App.tsx: the launch check applies the record, and a full grant clears it',
 });
 
 test('the host counts a close in main (not for a DEV-forced card)', () => {
-  const i = host.indexOf("case 'permissions':");
-  const block = host.slice(i, host.indexOf("case 'plans':", i));
+  const i = host.indexOf('<PermissionsToaster');
+  assert.notEqual(i, -1, 'the permission prompt is still rendered');
+  const block = host.slice(i);
   assert.match(block, /if \(!forced\) window\.electronAPI\?\.permissionsCardRecord\?\.\('dismissed'\)/);
 });

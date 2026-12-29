@@ -11,7 +11,6 @@ import { InterviewerAutoAnswer } from './services/interviewerAutoAnswer';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
 import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, systemAudioForceSck, type AudioStartState } from './audio/captureStartGuard';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
-import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
 import './llm/promptDebug';
 // Pin the packaged userData to the historical "Natively" folder BEFORE any
@@ -1392,7 +1391,7 @@ import { isIntelligenceFlagEnabled } from "./intelligence/intelligenceFlags"
 import { canDiarize, shouldDiarize, withVoiceEpoch } from "./audio/sttDiarization"
 // Auto Answer lives in the private premium submodule; without it this is an inert stand-in
 // and Auto Answer is unavailable (electron/premium/autoAnswer.ts).
-import { loadAutoAnswerPremium, type AutoAnswerAccess, type AutoAnswerDecider, type AutoAnswerModelInstaller, type AutoAnswerSavingsLedger, type TrainingUploader } from "./premium/autoAnswer"
+import { type AutoAnswerAccess } from "./premium/autoAnswer"
 import { currentWhisperGlossaryPrompt, nameTerms, setSttContextTerms, setSttDictionaryTerms } from "./audio/sttContextTerms"
 import { getUserDictionary } from "./audio/userDictionary"
 import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswered, type RecoveredSegment, type SttSource } from "./audio/sttGapRecovery"
@@ -1404,7 +1403,6 @@ import type { SttReopen } from "./audio/sttReopen"
 import { rendererCaptureFallbackHere } from "./audio/fallback/fallbackPolicy"
 import { speechCodeToSend, speechProviderToSend } from "./services/telemetry/userRunAi.mjs"
 import { errorFields } from "./services/telemetry/scrubCore.mjs"
-import { resolveAutoAnswerThresholds } from "./context-intelligence/policies/mode-policy-registry"
 import type { SpeechEdge } from "./audio/speechEdge"
 import { SonioxStreamingSTT } from "./audio/SonioxStreamingSTT"
 import { QwenRealtimeSTT } from "./audio/QwenRealtimeSTT"
@@ -1535,8 +1533,6 @@ import { OllamaManager } from './services/OllamaManager'
 import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/calendar/SessionCalendarLinker'
 import { configureAssistService, getAssistService } from './services/assist/AssistService'
 import { liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers'
-import { autoAnswerDraftsAhead, autoAnswerStartsAtVerdict } from './llm/draftAheadGuard'
-import { AutoAnswerModelAutoInstall, removedByUserNow } from './services/autoAnswerModelAutoInstall'
 import { buildUserIdentity } from './services/assist/assistPeople'
 import { notesMayUseModel } from './services/assist/assistPrivacy'
 import { showLauncherForReminderDraft } from './services/assist/reminderDraftWindow'
@@ -1704,13 +1700,6 @@ export class AppState {
   private hasDebugged: boolean = false
   private isMeetingActive: boolean = false; // Guard for session state leaks
   private legacyCopyUpgrader: import('./audio/whisper/legacyCopyUpgrade').LegacyCopyUpgrader | null = null;
-  /**
-   * Set by initializeIpcHandlers. A meeting that starts with no AI to answer it
-   * starts the free trial by itself (src/lib/trial/autoTrial.mjs). Returns at
-   * once; `autoTrialSettled` says whether a start is still in flight.
-   */
-  public autoStartTrialForMeeting: (() => void) | null = null;
-  public autoTrialSettled: (() => boolean) | null = null;
   private _meetingGeneration = 0;
   private readonly interviewerAutoAnswer = new InterviewerAutoAnswer((question) => {
     if (!this._autoAnswerEnabled || !this.isMeetingActive) return;
@@ -1956,15 +1945,7 @@ export class AppState {
     this._autoAnswerEnabled = settingsManager.get('autoAnswerEnabled') ?? true;
     // Send any shared Auto Answer meeting left over from an earlier run (quit
     // or offline at meeting end). A minute in, off the start-up path.
-    setTimeout(() => { try { this.trainingUploader().start(); } catch { /* sharing is never a blocker */ } }, 60_000);
-    // The Auto Answer model, in the background, for a paid user or a free sharer, never during a
-    // trial (Evin 2026-12-13, autoAnswerModelEligibility): soon after start-up, so it is ready by
-    // the first meeting after the trial or a purchase. No UI; a meeting cancels it.
-    this.scheduleAutoAnswerModelInstall('launch', 15_000);
-    // A model folder an earlier run could not delete (Windows held it open) goes now, before any meeting loads it.
-    setTimeout(() => { try { this.deciderInstaller().pruneStale?.(); } catch { /* best effort */ } }, 10_000);
     // A trial already running (an update, a restart): Auto Answer on unless the user chose.
-    setTimeout(() => { this.standDownTrialAutoAnswer('launch'); this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
     console.log('[AutoAnswer] engine=simple (stoppage + judge)');
     console.log(`[AppState] Initialized with isUndetectable=${this.isUndetectable}, disguiseMode=${this.disguiseMode}, verboseLogging=${this._verboseLogging}, ambientChatEnabled=${this._ambientChatEnabled}, autoAnswerEnabled=${this._autoAnswerEnabled}`);
 
@@ -2606,12 +2587,6 @@ export class AppState {
 
     // Initialize IntelligenceManager with LLMHelper
     this.intelligenceManager = new IntelligenceManager(this.processingHelper.getLLMHelper())
-    // Only the Auto Answer dispatch ever adopts an answer drafted on interim
-    // speech; a press answers afresh. With Auto Answer off those drafts were
-    // billed and never shown (quota-burn 2026-12-11). With it on, Auto Answer
-    // now decides first and then generates (autoAnswerDraftsAhead), so they
-    // run only when drafting ahead is switched back on.
-    try { this.intelligenceManager.setInterimDraftGate(() => autoAnswerDraftsAhead(process.env) && this.isAutoAnswerActive()) } catch (e) { console.warn('[AppState] interim draft gate wiring skipped:', e) }
     this.liveNotes = new LiveNotesSession({
       setLive: (text) => this.intelligenceManager.setLiveUserNotes(text),
       saveEnded: (meetingId, text) => { DatabaseManager.getInstance().setMeetingUserNotes(meetingId, text); },
@@ -4148,322 +4123,6 @@ export class AppState {
     } catch { return false; }
   }
 
-  private readonly simpleAutoAnswer = loadAutoAnswerPremium().createEngine({
-    // Pro, trial, or a free user who shares training data (autoAnswerAccess.ts).
-    // Checked per decision, so a licence that lapses or consent that is
-    // withdrawn mid-meeting stops the next answer, not just the next toggle.
-    isEnabled: () => this.isAutoAnswerActive(),
-    isMeetingActive: () => this.isMeetingActive,
-    meetingGeneration: () => this._meetingGeneration,
-    engineAccepting: () => this.intelligenceManager.canAutoAnswer(),
-    answerStreamActive: () => this.intelligenceManager.isAnswerStreaming(),
-    // 180 s — the SAME window the answer itself is written from
-    // (IntelligenceEngine's getContext(180)). At 60 s the judge could not see
-    // the problem statement when ruling on a follow-up two minutes later,
-    // while the answer could; the offline benches all ran on the wider view.
-    recentTurns: () => this.intelligenceManager.getLiveTranscriptBrain().getHotWindow(180) as any,
-    logContent: (label: string, text: string) => {
-      if (!this.contentTraceEnabled()) return;
-      console.log(`[AutoAnswer:text] ${label}\n    “${text}”`);
-    },
-    dispatch: (question, { reuseSpeculative }) => {
-      return this.intelligenceManager.runAutoAnswer(question, { reuseSpeculative }).catch((error) => {
-        console.warn('[Main] Automatic interviewer answer failed:', error);
-      });
-    },
-    cancelAutomaticAnswer: (reason) => this.intelligenceManager.cancelAutomaticAnswer(reason),
-    // Speculative prefetch (2026-08-25): key the engine's own interim
-    // speculation to this candidate, and let the engine start the answer while
-    // the judge is still deciding. Since 2026-12-12 Auto Answer decides first
-    // and then generates: without prefetchAnswer the engine starts no answer
-    // until the decider has said to answer (autoAnswerDraftsAhead).
-    noteCandidate: (id, gen) => this.intelligenceManager.noteAutoAnswerCandidate(id, gen),
-    speculativeSnapshot: () => this.intelligenceManager.getSpeculativeSnapshot(),
-    ...(autoAnswerDraftsAhead(process.env) ? {
-      prefetchAnswer: (id, text) => this.intelligenceManager.prefetchAutoAnswer(id, text),
-    } : {}),
-    // Decide first, then generate at once: a "yes" verdict held for the
-    // turn-end timer starts the answer, and the commit shows it.
-    ...(autoAnswerStartsAtVerdict(process.env) ? {
-      startHeldAnswer: (id: string, text: string) => this.intelligenceManager.prefetchAutoAnswer(id, text),
-    } : {}),
-    // The retrieval query's embedding, started when the interviewer stops rather
-    // than when the final lands (~0.7 s later). Filler words are stripped as the
-    // orchestrator strips them from the question, so the texts line up.
-    warmQuery: (text) => {
-      try {
-        const { stripSttFillers } = require('./context-intelligence/question/turn-classifier');
-        this.ragManager?.getEmbeddingPipeline()?.warmQueryEmbedding(stripSttFillers(text) || text);
-      } catch { /* speculative */ }
-    },
-    ...((process.env.NATIVELY_AUTO_ANSWER_JUDGE || '').toLowerCase() === 'off' ? {} : {
-      // The decision cascade (premium/electron/autoAnswer/decider) wraps the LLM judge. Packaged
-      // builds default to NATIVELY_AUTO_ANSWER_DECIDER=off, which calls the judge exactly as
-      // before; shadow (the dev default) keeps the judge authoritative and only records the
-      // decider beside it.
-      judgeCandidate: async (req, signal) => await this.autoAnswerDecider().judgeCandidate(req, signal),
-    }),
-    modeName: () => {
-      try {
-        const { ModesManager } = require('./services/ModesManager');
-        return ModesManager.getInstance().getActiveMode()?.name ?? null;
-      } catch { return null; }
-    },
-    // Who the USER is, so "Raj, can you…" in a team meet stays quiet: the
-    // active résumé's name, else the connected Calendar account's.
-    userName: () => this.currentUserName(),
-    telemetry: (event) => {
-      try {
-        const { telemetryService } = require('./services/telemetry/TelemetryService');
-        const { name, meetingGeneration, provider, ...properties } = event;
-        telemetryService.track({ name, provider, properties: { meetingGeneration, ...properties } });
-      } catch { /* telemetry must never break the pipeline */ }
-      this.autoAnswerUsage.observe(event);
-      // Every install (trial and free too): Auto Answer counts on meeting_ended (src/lib/funnel/autoAnswerMeeting.mjs).
-      try {
-        const { funnelTelemetry } = require('./services/FunnelTelemetry');
-        funnelTelemetry.autoAnswerEvent(event, event.name === 'auto_answer_candidate' ? { mode: this.autoAnswerModeLabel(), model: () => this.autoAnswerModelVariant() } : undefined);
-      } catch { /* analytics never blocks a meeting */ }
-    },
-    log: (line) => { if (this._verboseLogging) console.log(line); },
-    // review#10 parity (2026-08-25): boot on the registry's no-mode default
-    // (the stricter MEETING bar), not the compiled-in interview constants.
-  }, resolveAutoAnswerThresholds(null));
-  private autoAnswerEmbedder: { embed(text: string): Promise<number[]> } | null = null;
-  private _autoAnswerDecider: AutoAnswerDecider | null = null;
-  /**
-   * The shipped, public half of the Auto Answer model (resources/models/auto-answer-decider:
-   * manifest + tokenizer). Packaged: <resources>/models (extraResources, both installers).
-   * Development: the repo's resources/models. The graph itself is a paid download into userData
-   * (deciderModelInstaller.ts), never shipped.
-   */
-  private bundledDeciderResourcesDir(): string | null {
-    const leaf = 'auto-answer-decider';
-    const roots: string[] = [];
-    if (process.resourcesPath) roots.push(path.join(process.resourcesPath, 'models'));
-    try {
-      const appPath = app.getAppPath();
-      roots.push(path.join(appPath, 'resources', 'models'), path.join(appPath, '..', 'resources', 'models'), path.join(appPath, '..', '..', 'resources', 'models'));
-    } catch { /* no app path */ }
-    for (const r of roots) {
-      try { if (fs.existsSync(path.join(r, leaf, 'manifest.json'))) return path.join(r, leaf); } catch { /* next */ }
-    }
-    return null;
-  }
-  private _deciderInstaller: AutoAnswerModelInstaller | null = null;
-  /**
-   * The Auto Answer model download (Evin 2026-11-13): private, for any Natively API key, a
-   * standalone Pro licence, a live free trial, or any install with a signed install token
-   * (Evin 2026-12-13: it downloads in the background at first launch; the server caps trial and
-   * install links at 3 a day). Which graph comes from deciderRuntime.ts
-   * (int8 on onnxruntime 1.24.3 in a utility process; 4-bit on Intel Macs and macOS 13).
-   */
-  public deciderInstaller(): AutoAnswerModelInstaller {
-    if (this._deciderInstaller) return this._deciderInstaller;
-    const { nativelyApiBase } = require('./services/nativelyApiBase') as typeof import('./services/nativelyApiBase');
-    const { TRIAL_SENTINEL_KEY } = require('./config/constants') as typeof import('./config/constants');
-    this._deciderInstaller = loadAutoAnswerPremium().createModelInstaller({
-      bundledDir: this.bundledDeciderResourcesDir() ?? path.join(process.resourcesPath || app.getAppPath(), 'models', 'auto-answer-decider'),
-      installRoot: path.join(app.getPath('userData'), 'models', 'auto-answer-decider'),
-      platform: process.platform,
-      arch: process.arch,
-      release: os.release(),
-      apiBase: nativelyApiBase(),
-      credential: () => {
-        // A key or licence is sent only while it still counts as paid (review 2026-12-14): a refused
-        // key or a lapsed licence would get 401/403 from the server, which never tries the install
-        // token, so a free sharer with a dead key saved would never get the model. Not yet accepted
-        // (a fresh key, a failed first check): the install token below still fetches it.
-        try {
-          const key = require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey();
-          if (typeof key === 'string' && key.trim() && key !== TRIAL_SENTINEL_KEY && this.acceptedNativelyKeyPresent()) return { kind: 'api_key', key: key.trim() };
-        } catch { /* no credentials store */ }
-        try {
-          const { isLicencePremium } = require('./services/proAccess') as typeof import('./services/proAccess');
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          const lic = isLicencePremium() ? LicenseManager.getInstance().getProLicenceForDownload?.() : null;
-          if (lic) return { kind: 'pro', key: lic.key, provider: lic.provider };
-        } catch { /* open-source build: no premium module */ }
-        try {
-          const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
-          const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
-          if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY && !trialTimeIsUp()) {
-            const token = cm.getTrialToken();
-            if (typeof token === 'string' && token.trim()) return { kind: 'trial', key: token.trim() };
-          }
-        } catch { /* no credentials store */ }
-        // Any install (Evin 2026-12-13): a free user who shares transcripts has no key, licence or
-        // trial, and an ended trial's token is refused. The signed install token is fetched when the
-        // download starts; it registers the install only, so it works with Usage statistics off.
-        try {
-          const installId = require('./services/InstallPingManager').getOrCreateInstallId();
-          if (typeof installId === 'string' && installId) {
-            return {
-              kind: 'install',
-              installId,
-              token: () => require('./services/FunnelTelemetry').funnelTelemetry.installToken(installId),
-            };
-          }
-        } catch { /* no install id */ }
-        return null;
-      },
-      log: { info: (m) => console.log(m), warn: (m) => console.warn(m) },
-    });
-    return this._deciderInstaller;
-  }
-
-  private _deciderSavings: AutoAnswerSavingsLedger | null = null;
-  /** Judge calls and local decisions per day, for the Settings before/after card (numbers only). */
-  public deciderSavings(): AutoAnswerSavingsLedger {
-    if (this._deciderSavings) return this._deciderSavings;
-    let file: string | null = null;
-    try { file = path.join(app.getPath('userData'), 'auto-answer-savings.json'); } catch { /* no userData */ }
-    this._deciderSavings = loadAutoAnswerPremium().createSavingsLedger({ file });
-    return this._deciderSavings;
-  }
-
-  /**
-   * Download the Auto Answer model. Settings' Download and the background
-   * install share this: progress goes to every window (the Settings card), and
-   * a finished install starts the before/after card and the next decider.
-   */
-  public async installAutoAnswerModel(signal?: AbortSignal) {
-    const send = (install: unknown) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) win.webContents.send('auto-answer-model:progress', install);
-      }
-    };
-    const result = await this.deciderInstaller().install(send, signal);
-    if (result.state === 'installed') {
-      this.deciderSavings().markInstalled();
-      this.resetAutoAnswerDecider();
-      // The older copy that decided until now goes once its worker has stopped (Windows keeps an open
-      // graph; the utility process's stop grace is 3.5 s, deciderUtilityHost.ts).
-      setTimeout(() => { try { this.deciderInstaller().pruneStale?.(); } catch { /* next launch */ } }, 5_000);
-    }
-    return result;
-  }
-
-  private _modelAutoInstall: AutoAnswerModelAutoInstall | null = null;
-  /**
-   * The background install of the Auto Answer model (2026-12-12): every install
-   * from the first launch (Evin 2026-12-13), Auto Answer on or not, between
-   * meetings, never after a Remove, never in a development run.
-   * Auto Answer decides first now, so the on-device decider (~0.06 s) instead
-   * of the cloud judge (~0.85 s) is answer time. See autoAnswerModelAutoInstall.ts.
-   */
-  private modelAutoInstall(): AutoAnswerModelAutoInstall {
-    if (this._modelAutoInstall) return this._modelAutoInstall;
-    this._modelAutoInstall = new AutoAnswerModelAutoInstall({
-      env: process.env,
-      devBuild: () => !app.isPackaged,
-      eligibility: () => this.autoAnswerModelEligibility(),
-      meetingActive: () => this.isMeetingActive,
-      removedByUser: () => {
-        const settings = SettingsManager.getInstance();
-        let removedAfterUse = false;
-        try { removedAfterUse = this.deciderSavings().wasRemovedAfterUse?.() === true; } catch { /* no ledger */ }
-        const r = removedByUserNow({
-          flag: settings.get('autoAnswerModelRemovedByUser'),
-          installed: this.deciderInstaller().status().state === 'installed',
-          removedAfterUse,
-        });
-        if (r.seed) { try { settings.set('autoAnswerModelRemovedByUser', true); } catch { /* settings degraded */ } }
-        return r.removed;
-      },
-      status: () => this.deciderInstaller().status(),
-      install: (signal) => this.installAutoAnswerModel(signal),
-      retryLater: (reason, delayMs) => this.scheduleAutoAnswerModelInstall(reason, delayMs),
-      linkBudgetLeft: () => this.deciderInstaller().linkBudgetLeft?.() !== false,
-      now: () => Date.now(),
-      log: (line) => console.log(line),
-    });
-    return this._modelAutoInstall;
-  }
-
-  /**
-   * Who gets the model in the background (Evin 2026-12-13): a Pro licence or a Natively API key the
-   * server accepted; a free user who shares transcripts; never during a free trial.
-   */
-  private autoAnswerModelEligibility(): import('./services/autoAnswerModelAutoInstall').BackgroundDownloadEligibility {
-    const { backgroundDownloadEligibility } = require('./services/autoAnswerModelAutoInstall') as typeof import('./services/autoAnswerModelAutoInstall');
-    let paid = false;
-    let trialActive = false;
-    try {
-      const { isLicencePremium, trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
-      paid = isLicencePremium();
-      trialActive = !trialTimeIsUp();
-    } catch { /* no licence module: free */ }
-    if (!paid) paid = this.acceptedNativelyKeyPresent();
-    let sharing = false;
-    try { sharing = this.getAutoAnswerAccess().uploads === true; } catch { sharing = false; }
-    // An earlier version was on this computer (an app update): a trial user who had it gets the new one,
-    // also when the new model reads a different input (hadEarlierModel counts any older download).
-    let hadModel = false;
-    try {
-      const inst = this.deciderInstaller();
-      hadModel = inst.hadEarlierModel ? inst.hadEarlierModel() : inst.previousDir?.() != null;
-    } catch { hadModel = false; }
-    return backgroundDownloadEligibility({ paid, trialActive, sharing, hadModel });
-  }
-
-  /** A quiet moment for the background install, re-checked when the timer fires. */
-  private scheduleAutoAnswerModelInstall(reason: string, delayMs: number): void {
-    setTimeout(() => { try { this.modelAutoInstall().maybeStart(reason); } catch { /* an optimisation, never a blocker */ } }, delayMs);
-  }
-
-  /** Settings' Download: the user's own request, so a Remove no longer holds and a meeting no longer cancels it. */
-  public noteAutoAnswerModelRequested(): void {
-    try { SettingsManager.getInstance().set('autoAnswerModelRemovedByUser', false); } catch { /* settings degraded */ }
-    try { this._modelAutoInstall?.userTookOver(); } catch { /* none running */ }
-  }
-
-  /** Settings' Remove: stop any background download and never bring the model back on our own. */
-  public noteAutoAnswerModelRemoved(): void {
-    try { SettingsManager.getInstance().set('autoAnswerModelRemovedByUser', true); } catch { /* settings degraded */ }
-    try { this._modelAutoInstall?.cancel(); } catch { /* none running */ }
-  }
-
-  /** After a model install or removal: drop the decider so the next meeting starts on the new model. */
-  public resetAutoAnswerDecider(): void {
-    try { this._autoAnswerDecider?.dispose(); } catch { /* best effort */ }
-    this._autoAnswerDecider = null;
-  }
-
-  private autoAnswerDecider(): AutoAnswerDecider {
-    if (this._autoAnswerDecider) return this._autoAnswerDecider;
-    const autoAnswer = loadAutoAnswerPremium();
-    this._autoAnswerDecider = autoAnswer.createDecider({
-      platform: process.platform,
-      env: process.env,
-      isPackaged: app.isPackaged,
-      // This app's model, or the older download that still fits while the new one comes (an app update).
-      installedModelDir: () => this.deciderInstaller().usableDir?.() ?? this.deciderInstaller().installedDir(),
-      llmJudge: async (req, signal) => {
-        const llm = this.processingHelper?.getLLMHelper?.();
-        if (!llm) return null;
-        const prompt = autoAnswer.buildJudgePrompt(req);
-        // Counted for the before/after card: one judge call, sized by its prompt (never its text).
-        try { this.deciderSavings().recordJudgeCall(prompt.length); } catch { /* a counter never blocks */ }
-        return await llm.generateJudgeVerdict(prompt, { signal });
-      },
-      // TelemetryService, the path the engine's auto_answer_* events take: enums and numbers, never text.
-      telemetry: (event) => {
-        if (event.decisionBackend === 'local' && !event.escalated && event.decisionMode === 'on') {
-          try { this.deciderSavings().recordLocalDecision(); } catch { /* a counter never blocks */ }
-        }
-        try {
-          const { telemetryService } = require('./services/telemetry/TelemetryService');
-          const { name, ...properties } = event;
-          telemetryService.track({ name, properties });
-        } catch { /* telemetry must never break the pipeline */ }
-        // On-device vs judge, counted on meeting_ended for every install.
-        try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerDecided(event); } catch { /* analytics never blocks a meeting */ }
-      },
-    });
-    return this._autoAnswerDecider;
-  }
-
   /**
    * End meetings automatically when the call ends (services/meeting/
    * MeetingEndDetector.ts): the call's app lets go of the microphone and the
@@ -4583,149 +4242,14 @@ export class AppState {
    * above also writes them to TelemetryService, whose only active sink is a
    * local JSONL file. See AutoAnswerUsageTelemetry.ts.
    */
-  /**
-   * Shares the transcripts of meetings where Auto Answer ran, when the user
-   * agreed (free users must, to use Auto Answer; Pro may opt in). See
-   * premium/electron/autoAnswer/training/TrainingTranscriptUploader.ts. Created on first use.
-   */
-  private _trainingUploader: TrainingUploader | null = null;
-  public trainingUploader(): TrainingUploader {
-    if (this._trainingUploader) return this._trainingUploader;
-    const T = loadAutoAnswerPremium();
-    const { nativelyApiBase } = require('./services/nativelyApiBase');
-    const { nativelyIdentityHeaders } = require('./services/nativelyIdentity') as typeof import('./services/nativelyIdentity');
-    const { withNoticesVersion } = require('./services/notices/noticeHooks') as typeof import('./services/notices/noticeHooks');
-    const up = T.createTrainingUploader({
-      dir: path.join(app.getPath('userData'), 'training-outbox'),
-      apiBase: () => nativelyApiBase(),
-      // a keyed answer carries the server's notice set version (server notices)
-      fetchImpl: withNoticesVersion((...args: Parameters<typeof fetch>) => fetch(...args)),
-      installId: () => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } },
-      // The same callers the shared-notes route accepts: key, trial token, or the
-      // signed install token (free users without a trial).
-      callerHeaders: async (): Promise<Record<string, string>> => {
-        try {
-          const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
-          const key = cm.getNativelyApiKey();
-          if (key) return { ...nativelyIdentityHeaders(), 'x-natively-key': key };
-          const trial = cm.getTrialToken?.();
-          if (trial) return { ...nativelyIdentityHeaders(), 'x-trial-token': trial };
-        } catch { /* fall through to the install token */ }
-        const id = (() => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } })();
-        if (!id) return {};
-        const token = await require('./services/FunnelTelemetry').funnelTelemetry.installToken(id);
-        return token ? { ...nativelyIdentityHeaders(), 'x-install-token': token } : {};
-      },
-      appVersion: app.getVersion(),
-      platform: process.platform,
-      access: () => this.getAutoAnswerAccess(),
-      consent: () => SettingsManager.getInstance().get('autoAnswerTrainingConsent') ?? null,
-    });
-    // The user's own name joins the meeting's known names (calendar, call roster).
-    T.setTrainingMeetingSink((m) => up.offerMeeting({ ...m, knownNames: [...(m.knownNames ?? []), this.currentUserName() ?? ''].filter(Boolean) }));
-    this._trainingUploader = up;
-    return up;
-  }
-
   /** The active mode as Auto Answer's telemetry labels it: its template id, 'custom:<template>' for a user mode, null for none. */
-  private autoAnswerModeLabel(): string | null {
-    try {
-      const { ModesManager } = require('./services/ModesManager');
-      const am = ModesManager.getInstance().getActiveMode();
-      if (!am) return null;
-      return am.isBuiltin ? am.templateType : `custom:${am.templateType}`;
-    } catch { return null; }
-  }
-
-  /** The installed on-device Auto Answer model's variant ('int8' / 'q4'), or null when none is installed (funnel meeting_ended). */
-  private autoAnswerModelVariant(): string | null {
-    try {
-      const s = this.deciderInstaller().status();
-      return s.state === 'installed' ? s.variant : null;
-    } catch { return null; }
-  }
-
-  /** Answer content reached the overlay: the first after an automatic answer is its first word (funnel meeting_ended). */
   private funnelAutoAnswerShown(): void {
-    try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerShown(); } catch { /* analytics never blocks an answer */ }
+    try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerShown(); } catch { /* best effort */ }
   }
 
-  private readonly autoAnswerUsage = loadAutoAnswerPremium().createUsageTelemetry({
-    sink: (row) => {
-      // The same setting TelemetryService honours.
-      if (SettingsManager.getInstance().get('telemetryEnabled') === false) return;
-      const { usageOutbox } = require('./services/UsageOutbox');
-      usageOutbox.recordTelemetry(row);
-    },
-    // The template id (a fixed enum, never the user's mode name); a user mode
-    // is marked custom because it can carry any prompt.
-    mode: () => {
-      const { ModesManager } = require('./services/ModesManager');
-      const am = ModesManager.getInstance().getActiveMode();
-      if (!am) return null;
-      return am.isBuiltin ? am.templateType : `custom:${am.templateType}`;
-    },
-    answerModel: () => {
-      const selection = this.processingHelper?.getLLMHelper?.()?.getDirectAssistSelection?.();
-      if (!selection) return null;
-      // A custom or cURL provider's "model" is the user's own config id.
-      return selection.provider === 'custom' || selection.provider === 'curl'
-        ? { provider: selection.provider }
-        : { provider: selection.provider, model: selection.model };
-    },
-  });
-
-  /**
-   * A manual What-to-Answer started (hotkey / button). It answers the interviewer
-   * speech heard so far, so Auto Answer must not answer that speech again.
-   */
-  public onManualWhatToAnswer(): number {
-    // What streams next is the manual answer, not the automatic one.
-    this.autoAnswerUsage.stopAwaitingAnswer();
-    try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerManualPress(this.isAutoAnswerActive(), { mode: this.autoAnswerModeLabel(), model: () => this.autoAnswerModelVariant() }); } catch { /* analytics never blocks an answer */ }
-    return this.simpleAutoAnswer.onManualAnswerStarted({ answersHeardSpeech: true }) || 0;
-  }
-
-  /**
-   * How that press ended (classifyAnswerPress). 'failed' and 'message' recorded
-   * no answer and were not stopped by the user (a failed request, a provider
-   * error shown as text): Auto Answer gets the speech back. 'empty' is a press
-   * the user stopped or another press overtook; 'answered' answered it.
-   */
-  public onManualWhatToAnswerEnded(press: number, kind: 'answered' | 'message' | 'empty' | 'failed'): void {
-    if (!press) return;
-    this.simpleAutoAnswer.onManualPressOutcome(press, !(kind === 'failed' || kind === 'message'));
-  }
-
-  /** Per-mode ternary thresholds (V3 Amendment 4), resolved from the mode policy registry. */
-  public applyAutoAnswerThresholds(modeTemplateType: string | null | undefined): void {
-    try {
-      this.simpleAutoAnswer.setThresholds(resolveAutoAnswerThresholds(modeTemplateType));
-    } catch { /* keep the current thresholds */ }
-  }
-
-  /** The active mode changed mid-meeting: speech held for the next ask belongs to the old mode (F-CTX-03). */
-  public onAutoAnswerModeChanged(): void {
-    try { this.simpleAutoAnswer.onModeChanged(); } catch { /* keep Auto Answer running */ }
-  }
-
-  private cancelAutoAnswer(): void {
+  private cancelAutoAnswer(reason: 'disabled' | 'meeting_ended' = 'disabled'): void {
     this.interviewerAutoAnswer.reset();
-    this.simpleAutoAnswer.onMeetingStop();
-  }
-
-  /** Stable id prefix so the renderer can replace the card in place and retract it by id. */
-  /**
-   * The Auto Answer offer card ("Answer this?" + Tab) was removed on the
-   * user's instruction (2026-08-25): "if it has a doubt always answer, no need
-   * to ask… if the percentage is above 20 then surely show the answer."
-   * Asking permission mid-interview costs a keystroke and a decision at the
-   * worst possible moment; an answer you can ignore in a glance costs nothing.
-   * The engine now only answers or stays silent — see ANSWER_FLOOR.
-   */
-
-  /** before-quit: release the Smart Turn session before the process winds down. */
-  public disposeAutoAnswerForShutdown(): void {
+    this.intelligenceManager.cancelAutomaticAnswer(reason);
   }
 
   /**
@@ -4962,7 +4486,6 @@ export class AppState {
     if (speaker === 'interviewer') {
       (stt as any).on?.('endpoint', (ev: { type: 'speech_final' | 'utterance_end'; confidence?: number }) => {
         if (!this.isAutoAnswerActive()) return;
-        this.simpleAutoAnswer.onProviderEndpoint();
       });
     }
 
@@ -5780,36 +5303,14 @@ export class AppState {
         this._sttFailover.system?.notifySpeechEnded();
         // The user's held words (RestSTT, issue #698) go up with the interviewer's.
         this.googleSTT_User?.releaseHeldSpeech?.();
-        // Auto Answer: the local VAD saw the interviewer stop. For a provider
-        // with no end-of-turn event of its own this is the only early signal;
-        // the controller guards against a half-transcribed turn by ignoring the
-        // stop while an interim is dangling. Excluded: providers whose FINAL
-        // is produced by the end of the segment itself, with no interim to
-        // guard on — the REST ones (Groq Whisper, Azure, IBM Watson), OpenAI
-        // (its whisper-1 REST fallback; its Realtime mode emits its own
-        // endpoint anyway) and the local models (their own VAD closes the
-        // segment, then inference runs). For those the stop always precedes
-        // the text, so it would judge the turn without its last words: they
-        // get the stop as a hint for the final that FOLLOWS it instead
-        // (F-LAT-07; the engine ignores it once the interviewer speaks again).
-        if (this.isAutoAnswerActive() && this.isMeetingActive) {
-          try {
-            const { CredentialsManager } = require('./services/CredentialsManager');
-            const provider = CredentialsManager.getInstance().getSttProvider();
-            if (loadAutoAnswerPremium().acceptsLocalSpeechEndHint(provider)) {
-              this.simpleAutoAnswer.onLocalSpeechEnd();
-            } else if (provider && provider !== 'none') {
-              this.simpleAutoAnswer.onLocalSpeechEndBeforeFinal();
-            }
-          } catch { /* an endpoint hint must never break capture */ }
-        }
+
       }
     });
     capture.on('speech_edge', (edge: SpeechEdge) => {
       // Auto Answer's stall cap: the interviewer talking again ends the stop
       // it would otherwise promote a frozen interim on.
       if (this.systemAudioCapture === capture && edge?.channel === 'interviewer' && edge.speaking) {
-        this.simpleAutoAnswer.onLocalSpeechStart();
+
         // The user's held words (RestSTT, issue #698) go up before the
         // interviewer's reply, so the transcript keeps its order.
         this.googleSTT_User?.releaseHeldSpeech?.();
@@ -8494,7 +7995,6 @@ export class AppState {
     this._meetingAudioRequest = metadata?.audio
       ? { inputDeviceId: metadata.audio.inputDeviceId, outputDeviceId: metadata.audio.outputDeviceId }
       : null;
-    this.simpleAutoAnswer.onMeetingStart();
     this.interviewerAutoAnswer.reset();
 
     // If a previous endMeeting() is still draining STT in the background, wait
@@ -8633,23 +8133,7 @@ export class AppState {
     // A shared Cohere speech model waiting out its minute after the last
     // meeting stays loaded for this one (modelPreloader.meetingEnded()).
     this.tellSpeechPreloader('meetingStarted');
-    this.autoAnswerUsage.meetingStarted();
     // The meeting keeps the bandwidth: a background model download waits for the next quiet moment.
-    try { this._modelAutoInstall?.onMeetingStart(); } catch { /* none running */ }
-    try { this.trainingUploader().meetingStarted(); } catch { /* sharing is never a blocker */ }
-    // Auto Answer switched on from before it became Pro-or-sharing (2026-11-13),
-    // or a licence that has since lapsed: it stays paused (isAutoAnswerActive
-    // is false) and the overlay asks once, at the start of this meeting, to
-    // share or upgrade. Nothing is uploaded unless the user agrees.
-    try {
-      // Switched on only by a trial that is over, with nothing allowing it: back to off, no prompt.
-      this.standDownTrialAutoAnswer('meeting_start');
-      // Not for Auto Answer the trial switched on (the trial still runs): after the trial the own-keys card asks instead.
-      if (this._autoAnswerEnabled && !(process.env.NODE_ENV === 'development' && process.env.NATIVELY_DEV_AUTO_ANSWER_800 === '1')
-          && !SettingsManager.getInstance().get('autoAnswerOnByTrial') && !this.getAutoAnswerAccess().allowed) {
-        setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
-      }
-    } catch { /* a prompt, never a blocker */ }
     // A Pro mode switched off, or the résumé the trial's end removed, while
     // nothing was on screen to say so (services/proStandDownNotice.ts): the
     // overlay says it at the start of every meeting until it is closed.
@@ -8665,9 +8149,6 @@ export class AppState {
         this._broadcastToAllWindows('pro:stand-down-notice', null);
       } else if (notice) setTimeout(() => this._broadcastToAllWindows('pro:stand-down-notice', notice), 1500);
     } catch { /* a notice, never a blocker */ }
-    // Load the Auto Answer decider before the first question, so that decision
-    // is not the one waiting on a ~0.5 s model load (no-op when off or absent).
-    try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ }
     // A Pro pack is sold as meeting hours: report this meeting's time, whatever
     // transcribes it (services/packs/PackMeetingClock.ts). No-op without a
     // Natively API key, and one request per meeting for a key that is not a pack.
@@ -8710,7 +8191,6 @@ export class AppState {
     // No AI set up: the free trial starts by itself. Below the funnel line on
     // purpose, so `meeting_started.ai` still says what the meeting began with.
     // Fire and forget: the overlay is told when it starts or cannot.
-    try { this.autoStartTrialForMeeting?.(); } catch { /* a trial never blocks a meeting */ }
     this.broadcastMeetingState()
     if (resumeBase) {
       // The saved meeting's title and calendar link: already linked, so no
@@ -8755,11 +8235,9 @@ export class AppState {
           modeId: activeMode.id,
           modeTemplateType: activeMode.templateType,
         });
-        this.applyAutoAnswerThresholds(activeMode.templateType);
       } else {
         // No active mode: the registry's no-mode default (meeting bar), not
         // whatever the previous mode left behind (review#10).
-        this.applyAutoAnswerThresholds(null);
       }
     } catch (err) {
       // Auxiliary feature — never block meeting start.
@@ -9150,8 +8628,7 @@ export class AppState {
     }
     this.setMeetingWithoutAudio(false);
 
-    this.cancelAutoAnswer();
-    this.autoAnswerUsage.meetingEnded();
+    this.cancelAutoAnswer('meeting_ended');
     this.meetingAutoStop.end();
     try { require('./services/FunnelTelemetry').funnelTelemetry.meetingEnded(this.intelligenceManager.getAnswerCount()); } catch { /* analytics never blocks a meeting */ }
     try { updateDiagnosticState({ meeting: false }); } catch { /* diagnostics never block a meeting */ }
@@ -9255,7 +8732,6 @@ export class AppState {
     this._isDraining = true;
     this.sttGap.endMeeting();
     // After the meeting's save and summary have had their turn.
-    this.scheduleAutoAnswerModelInstall('meeting_ended', 30_000);
     try { void this.packMeetingClock().meetingEnded(); } catch (e) { console.warn('[Main] pack clock not stopped:', (e as Error)?.message); }
     this.broadcastMeetingState();
 
@@ -9664,7 +9140,6 @@ export class AppState {
       // TurnPlan. Falls back to 'General knowledge' for legacy emitters
       // (fallback paths, code-hint, brainstorm) that don't compute it.
       flushBatchesBeforeFinal();
-      this.autoAnswerUsage.answerShown();
       this.funnelAutoAnswerShown();
       const win = answerWindow()
       // emittedAt (2026-07-31): WTA supersession is generation-relative only —
@@ -9682,7 +9157,6 @@ export class AppState {
       // drop a batch belonging to a superseded live answer. Undefined for the
       // other live streams (code hint / brainstorm) — id-less items are accepted.
       queueBatch('suggested_answer', { token, question, confidence, generationId });
-      this.autoAnswerUsage.answerShown();
       this.funnelAutoAnswerShown();
     })
 
@@ -9693,7 +9167,6 @@ export class AppState {
     // The generation id rides along so the overlay ignores a late discard from
     // a replaced run instead of clearing the newer answer (F-CTX-09, 2026-11-13).
     this.intelligenceManager.on('suggested_answer_discard', (reason: string, generationId?: number) => {
-      this.autoAnswerUsage.stopAwaitingAnswer();
       try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerDiscarded(); } catch { /* analytics never blocks an answer */ }
       flushBatchesBeforeFinal();
       const win = answerWindow()
@@ -9800,7 +9273,6 @@ export class AppState {
       // supplies, not to the speech heard. Inside the feedback window it says
       // the automatic answer missed; Auto Answer keeps what it heard (unlike
       // onManualWhatToAnswer). No renderer calls it today.
-      this.simpleAutoAnswer.onManualAnswerStarted();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-manual-started')
     })
@@ -9815,7 +9287,6 @@ export class AppState {
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-mode-changed', { mode })
       // A candidate parked because the engine was busy may now dispatch.
-      if (mode === 'idle') this.simpleAutoAnswer.onEngineIdle()
     })
 
     this.intelligenceManager.on('error', (error: Error, mode: string) => {
@@ -11578,175 +11049,6 @@ export class AppState {
   }
   private _autoAnswerAccessMemo: { at: number; allowed: boolean } | null = null;
 
-  /** Record (or, with null, withdraw) the user's agreement to share Auto Answer meeting transcripts. */
-  public setAutoAnswerTrainingConsent(granted: boolean): boolean {
-    const { newTrainingConsent } = loadAutoAnswerPremium();
-    const persisted = SettingsManager.getInstance().set('autoAnswerTrainingConsent', granted ? newTrainingConsent() : null);
-    if (!persisted) return false;
-    this._autoAnswerAccessMemo = null;
-    // Withdrawn and not Pro: the next decision is already refused by
-    // isAutoAnswerActive(); drop anything already armed too.
-    if (!granted && !this.getAutoAnswerAccess().allowed) this.cancelAutoAnswer();
-    try { if (!granted) this.trainingUploader().withdraw(); else void this.trainingUploader().flush(); } catch { /* best effort */ }
-    console.log(`[AppState] autoAnswerTrainingConsent ${granted ? 'granted' : 'withdrawn'}`);
-    // A free user who now shares may have the model (Evin 2026-12-13); withdrawn, the file stays.
-    if (granted) this.scheduleAutoAnswerModelInstall('sharing_on', 5_000);
-    return true;
-  }
-
-  /**
-   * The Auto Answer offer card (autoAnswerOffer.ts, Evin 2026-12-13): remembered after a key or
-   * licence is activated ('paid') or own keys are chosen ('free'), shown by the launcher.
-   */
-  public noteAutoAnswerOffer(event: import('./services/autoAnswerOffer').AutoAnswerOfferEvent): void {
-    try {
-      const { offerForEvent } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const kind = offerForEvent(event);
-      // The trial is over and its own switch-on no longer runs (free needs sharing): back to off, so
-      // Settings does not read "on" while nothing answers. The free card switches it on again.
-      if (event === 'own_keys_chosen' && SettingsManager.getInstance().get('autoAnswerOnByTrial') && !this.getAutoAnswerAccess().allowed) {
-        this.setAutoAnswerEnabled(false);
-      }
-      if (!SettingsManager.getInstance().set('autoAnswerOfferPending', kind)) return;
-      console.log(`[AutoAnswer] offer card queued: ${kind} (${event})`);
-      // A purchase: the model downloads in the background (Evin 2026-12-13; skipped unless eligible).
-      if (kind === 'paid') this.scheduleAutoAnswerModelInstall('purchase', 5_000);
-      this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
-    } catch { /* an offer, never a blocker */ }
-  }
-
-  /** The offer card to show now, or null. A moot offer (nothing left to offer) is forgotten here. */
-  public getAutoAnswerOffer(): import('./services/autoAnswerOffer').AutoAnswerOfferKind | null {
-    try {
-      const { offerState } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const sm = SettingsManager.getInstance();
-      const pending = sm.get('autoAnswerOfferPending');
-      const st = offerState({
-        pending,
-        available: this.isAutoAnswerAvailable(),
-        autoAnswerEnabled: this.getAutoAnswerEnabled(),
-        access: this.getAutoAnswerAccess(),
-        paid: this.paidForAutoAnswer(),
-      });
-      if (st.moot && pending != null) sm.set('autoAnswerOfferPending', null);
-      return st.show;
-    } catch { return null; }
-  }
-
-  /**
-   * The offer card's main button. `shown` is the card the user saw: when it is no longer the card
-   * to show, nothing is recorded. Paid: Auto Answer on, sharing only if the box stayed ticked.
-   * Free: the button is "share and turn on". The ONLY place the card records consent.
-   */
-  public acceptAutoAnswerOffer(shown: unknown, share: unknown): { success: boolean; error?: string } {
-    // The user's click on the card: Auto Answer switched on here is theirs
-    // (setting_changed by:'user'). Synchronous, so the mark ends with it.
-    return asUser(() => {
-      const { acceptPlan } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const plan = acceptPlan(shown, this.getAutoAnswerOffer(), share);
-      if (!plan.ok) return { success: false, error: plan.error };
-      if (plan.recordConsent && !this.setAutoAnswerTrainingConsent(true)) return { success: false, error: 'settings_unavailable' };
-      if (!this.getAutoAnswerAccess().allowed) return { success: false, error: 'not_allowed' };
-      if (plan.turnOn && !this.setAutoAnswerEnabled(true)) return { success: false, error: 'settings_unavailable' };
-      this.clearAutoAnswerOffer();
-      return { success: true };
-    });
-  }
-
-  /** "Never": the card is done. "Not now" keeps it for the ledger to bring back. Records nothing. */
-  public closeAutoAnswerOffer(never: boolean): void {
-    if (never) this.clearAutoAnswerOffer();
-  }
-
-  private clearAutoAnswerOffer(): void {
-    try { SettingsManager.getInstance().set('autoAnswerOfferPending', null); } catch { /* settings degraded */ }
-    this._broadcastToAllWindows('auto-answer:offer-changed', { offer: null });
-  }
-
-  /** A Natively API key the server accepted, still saved: paid for Auto Answer, whatever the plan (Evin 2026-12-13). */
-  public rememberAcceptedNativelyKey(key: string): void {
-    try {
-      const { withAcceptedKey, acceptedFingerprints, keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const sm = SettingsManager.getInstance();
-      const marker = sm.get('autoAnswerAcceptedKeyFingerprint');
-      if (acceptedFingerprints(marker).includes(keyFingerprint(key))) return;
-      sm.set('autoAnswerAcceptedKeyFingerprint', withAcceptedKey(marker, key));
-      // A paid user now: the model downloads in the background (Evin 2026-12-13).
-      this.scheduleAutoAnswerModelInstall('key_accepted', 5_000);
-      // A paid card waiting for this (a key whose first check failed): the launcher looks again.
-      this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
-    } catch { /* settings degraded: the key still works, Auto Answer falls back to Pro-or-sharing */ }
-  }
-
-  /** The server refused this key (401/403: cancelled, switched off): it no longer counts as paid for Auto Answer. */
-  public forgetAcceptedNativelyKey(key: string): void {
-    try {
-      const { withoutAcceptedKey, acceptedFingerprints, keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const sm = SettingsManager.getInstance();
-      const marker = sm.get('autoAnswerAcceptedKeyFingerprint');
-      if (acceptedFingerprints(marker).includes(keyFingerprint(key))) sm.set('autoAnswerAcceptedKeyFingerprint', withoutAcceptedKey(marker, key));
-    } catch { /* settings degraded */ }
-  }
-
-  private acceptedNativelyKeyPresent(): boolean {
-    try {
-      const { acceptedKeyCounts } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const cm = CredentialsManager.getInstance();
-      // The key IN USE only (review 2026-12-14): an ended pack held beside it no longer counts.
-      return acceptedKeyCounts(SettingsManager.getInstance().get('autoAnswerAcceptedKeyFingerprint'), cm.getNativelyApiKey?.());
-    } catch { return false; }
-  }
-
-  /** Paid for real (review 2026-12-14): a Pro licence, or the accepted Natively key in use. Not a trial, not sharing. */
-  private paidForAutoAnswer(): boolean {
-    try {
-      const { isLicencePremium } = require('./services/proAccess') as typeof import('./services/proAccess');
-      if (isLicencePremium()) return true;
-    } catch { /* no licence module */ }
-    return this.acceptedNativelyKeyPresent();
-  }
-
-  /** Auto Answer the trial switched on, after the trial, with nothing allowing it: back to off (autoAnswerTrialDefault.ts). */
-  private standDownTrialAutoAnswer(reason: string): boolean {
-    try {
-      // A credential store that exists but could not be read hides the trial and the key: never
-      // switch a paying user's Auto Answer off on that.
-      if (require('./services/CredentialsManager').CredentialsManager.getInstance().wasExistingStoreUnreadable?.() === true) return false;
-      const { trialAutoAnswerStandsDown } = require('./services/autoAnswerTrialDefault') as typeof import('./services/autoAnswerTrialDefault');
-      const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
-      const down = trialAutoAnswerStandsDown({
-        enabled: this.getAutoAnswerEnabled(),
-        onByTrial: SettingsManager.getInstance().get('autoAnswerOnByTrial') === true,
-        trialActive: !trialTimeIsUp(),
-        allowed: this.getAutoAnswerAccess().allowed,
-      });
-      if (!down || !this.setAutoAnswerEnabled(false)) return false;
-      console.log(`[AutoAnswer] trial over: Auto Answer the trial switched on is off again (${reason})`);
-      return true;
-    } catch { return false; }
-  }
-
-  /**
-   * During the free trial Auto Answer is on (Evin 2026-12-13) unless the user switched it
-   * themselves (autoAnswerTrialDefault.ts). Asked at launch and when a trial starts.
-   */
-  public maybeTurnOnAutoAnswerForTrial(reason: string): boolean {
-    try {
-      const { trialTurnsAutoAnswerOn } = require('./services/autoAnswerTrialDefault') as typeof import('./services/autoAnswerTrialDefault');
-      const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
-      const on = trialTurnsAutoAnswerOn({
-        stored: SettingsManager.getInstance().get('autoAnswerEnabled'),
-        trialActive: !trialTimeIsUp(),
-        available: this.isAutoAnswerAvailable(),
-      });
-      if (!on || !this.setAutoAnswerEnabled(true)) return false;
-      SettingsManager.getInstance().set('autoAnswerOnByTrial', true);
-      console.log(`[AutoAnswer] switched on for the free trial (${reason})`);
-      return true;
-    } catch { return false; }
-  }
-
   public setAutoAnswerEnabled(enabled: boolean): boolean {
     const persisted = SettingsManager.getInstance().set('autoAnswerEnabled', enabled);
     if (!persisted) {
@@ -11755,14 +11057,10 @@ export class AppState {
     }
     const wasOn = this._autoAnswerEnabled;
     this._autoAnswerEnabled = enabled;
-    // Any switch but the trial's own (which marks itself right after) is the user's choice.
-    try { if (SettingsManager.getInstance().get('autoAnswerOnByTrial')) SettingsManager.getInstance().set('autoAnswerOnByTrial', false); } catch { /* settings degraded */ }
     tellSettingChange('auto_answer', wasOn, enabled);
     // Drop anything already armed: turning the toggle off mid-meeting must not
     // let one more auto-answer land a second later.
     if (!enabled) this.cancelAutoAnswer();
-    else if (this.isMeetingActive) { try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ } }
-    else this.scheduleAutoAnswerModelInstall('auto_answer_enabled', 5_000);
     console.log(`[AppState] autoAnswerEnabled set to ${enabled}`);
     return true;
   }
@@ -12320,19 +11618,7 @@ async function initializeApp() {
 
     function sendLinkOutside(url: string, what: 'window.open' | 'navigation'): void {
       if (shouldOpenExternally(url)) {
-        // Through the funnel service, so a checkout link opened this way leaves
-        // tagged and counted exactly like one sent through 'open-external'.
-        // Every other link is opened unchanged; if the service cannot be
-        // loaded the link still opens.
-        const open = (target: string) => shell.openExternal(target);
-        let handled: Promise<boolean> | null = null;
-        try { handled = require('./services/FunnelTelemetry').funnelTelemetry.openOutgoing(url, 'other', open); } catch { /* analytics never blocks a link */ }
-        (handled ?? open(url).then(() => true, () => false))
-          .then((opened: boolean) => {
-            if (!opened) console.warn('[Main] openExternal failed');
-            else tellLauncherCheckoutOpened(url, () => AppState.getInstance().getWindowHelper().getLauncherWindow());
-          })
-          .catch(() => { /* already reported */ });
+        void shell.openExternal(url).catch(() => console.warn('[Main] openExternal failed'));
       } else {
         console.warn(`[Main] Blocked ${what}`, { protocol: url.split(':')[0] });
       }
@@ -13765,26 +13051,6 @@ if (process.env.THINKING_MATRIX === '1') {
   mcpStartTimer.unref?.();
   app.once('before-quit', () => clearTimeout(mcpStartTimer));
 
-  // Server notices (2026-12-20): the first check is off the launch path, after
-  // the identity source and credentials above are ready. A development run
-  // without NATIVELY_NOTICES_URL leaves it off. On quit the pending state is
-  // written at once and queued events are sent if the network allows.
-  const noticesStartTimer = setTimeout(() => {
-    try { require('./services/notices/NoticeService').NoticeService.getInstance().start(); } catch (err) {
-      console.warn('[Init] server notices not started (non-fatal):', (err as Error)?.message);
-    }
-  }, 5000);
-  noticesStartTimer.unref?.();
-  const stopNotices = () => {
-    try { require('./services/notices/NoticeService').NoticeService.getInstance().shutdown(); } catch { /* never in the way of the exit */ }
-  };
-  app.once('before-quit', () => {
-    clearTimeout(noticesStartTimer);
-    stopNotices();
-  });
-  // restart-app and a Windows session end can exit without before-quit
-  process.once('exit', stopNotices);
-
   maybeForceDevPermissionBanner(appState);
 
   // Note: We do NOT force dock show here anymore, respecting stealth mode.
@@ -14149,7 +13415,6 @@ if (process.env.THINKING_MATRIX === '1') {
     // audio handles start tearing down.
     try {
       appState.stopDefaultOutputWatcherForShutdown?.();
-      appState.disposeAutoAnswerForShutdown?.();
       // The Chromium capture fallback's hidden window, if one was made.
       require('./audio/fallback/captureHost').disposeCaptureHost();
     } catch (e) {
